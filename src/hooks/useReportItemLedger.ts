@@ -7,28 +7,38 @@
  * ⚠ 원장을 다시 계산하지 않는다 — 반영 여부만 본다. 반영·해제는 서버 RPC
  *   sync_report_item_ledger 가 한다(규칙은 lib/fxReportItemLedger 와 SQL 이 같다).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { restRpc, restSelect } from '../lib/supabase'
 import { isLedgerRpcMissing } from '../lib/fxReportItemLedger'
 
 export function useReportItemLedger(itemIds: string[]) {
   const [reflected, setReflected] = useState<Set<string>>(new Set())
   const key = [...itemIds].sort().join(',')
+  // ⚠ 항상 **최신** 항목 목록으로 조회한다 (2026-11-27 실사고 수정).
+  //   과거엔 refetch 가 만들어질 때의 key 를 붙잡고 있었다. 항목 추가 직후 sync 가 부른 refetch 는
+  //   새 항목이 빠진 옛 key 로 조회해 "반영됨" 목록에서 새 항목을 지웠고, 그 상태로 항목을 삭제하면
+  //   원장 되돌리기를 건너뛰어 외화거래명세에 내역이 남았다.
+  const keyRef = useRef(key)
+  keyRef.current = key
+  const seqRef = useRef(0)
 
   const refetch = useCallback(async () => {
-    if (!key) { setReflected(new Set()); return }
-    const filter = [`source_type=eq.report_item`, `source_id=in.(${key})`]
+    const k = keyRef.current
+    const seq = ++seqRef.current
+    if (!k) { setReflected(new Set()); return }
+    const filter = [`source_type=eq.report_item`, `source_id=in.(${k})`]
     const [lots, cons] = await Promise.all([
       restSelect<{ source_id: string }>('fx_lots', { filters: filter, limit: 1000 }),
       restSelect<{ source_id: string }>('fx_lot_consumptions', { filters: filter, limit: 1000 }),
     ])
+    if (seq !== seqRef.current) return   // 더 늦게 시작한 조회가 있으면 그 결과를 쓴다
     const ids = new Set<string>()
     for (const r of lots.data ?? []) ids.add(r.source_id)
     for (const r of cons.data ?? []) ids.add(r.source_id)
     setReflected(ids)
-  }, [key])
+  }, [])
 
-  useEffect(() => { void refetch() }, [refetch])
+  useEffect(() => { void refetch() }, [key, refetch])
 
   /**
    * 항목 1건을 원장과 맞춘다 — 기존 반영을 되돌리고 현재 값으로 다시 반영.

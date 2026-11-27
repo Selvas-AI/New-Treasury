@@ -555,7 +555,12 @@ export default function DailyReportPage() {
   const removeItemWithLedger = useCallback(async (id: string) => {
     // ⚠ 원장 반영을 먼저 되돌린다. 되돌리지 못하면(이미 처분된 유입 등) 항목을 지우지 않는다 —
     //   항목만 사라지고 원장에 유입이 남으면 두 장부가 조용히 갈라진다.
-    if (ledger.reflected.has(id)) {
+    // ⚠ "반영됨" 화면 상태만 믿지 않는다 — 외화 항목이면 항상 서버에 되돌리기를 요청한다
+    //   (반영된 게 없으면 서버가 아무것도 하지 않는다). 2026-11-27: 화면 상태가 늦게 갱신돼
+    //   되돌리기를 건너뛰고 외화거래명세에 내역이 남은 실사례.
+    //   서버도 항목 삭제 시 같은 되돌리기를 한다(docs/db/fx_report_item_delete_sync.sql).
+    const target = itemHook.items.find(i => i.id === id)
+    if (ledger.reflected.has(id) || (target && isLedgerCategory(target))) {
       const err = await ledger.sync(id, reportDate, ledgerBy, true)
       if (err) { reportLedgerResult(err, null); return }
     }

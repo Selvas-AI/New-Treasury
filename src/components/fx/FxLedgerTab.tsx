@@ -4,6 +4,7 @@ import { fmtKRW, fmtNumber, fmtRate } from '../../lib/format'
 import { ACCOUNT_TYPE_LABEL, interestStartDate, type FxAccountType, type FxLot } from '../../lib/fxLots'
 import { outflowTxnLabel } from '../../lib/fxTxnType'
 import { useFxLedgerReconciliation, type PendingReconcileItem } from '../../hooks/useFxLedgerReconciliation'
+import { useOrphanReportItemLedger } from '../../hooks/useOrphanReportItemLedger'
 import type { FxTradeFill, FxLotConsumption, FxTradeRecord, Company, FxCode } from '../../types'
 
 const CARD = 'rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900'
@@ -100,6 +101,10 @@ export function FxLedgerTab({
   // 잘못 입력한 수동/자금일보 유출 취소 — 화면 안 2단계 확인(window.confirm 금지 규칙)
   const [reverseTarget, setReverseTarget] = useState<FxLotConsumption | null>(null)
   const [reversing, setReversing] = useState(false)
+  // 자금일보에서 삭제됐는데 원장에 남은 기록 정리 (2026-11-27) — 화면 안 2단계 확인
+  const orphanLedger = useOrphanReportItemLedger(company, currency)
+  const [purgeTarget, setPurgeTarget] = useState<string | null>(null)
+  const [purging, setPurging] = useState(false)
 
   /** 체결일 등 부가 표시용 — 소진 내역의 fill_id 로 조회한다 */
   const fillById = useMemo(() => new Map(fills.map(f => [f.id, f])), [fills])
@@ -243,6 +248,66 @@ export function FxLedgerTab({
               닫기
             </button>
           </div>
+        </div>
+      )}
+
+      {/* 자금일보에서 삭제된 항목이 원장에 남긴 기록 — 있을 때만 표시 */}
+      {orphanLedger.orphans.length > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-900/20">
+          <div className="text-xs font-semibold text-amber-800 dark:text-amber-200">
+            ⚠ 자금일보에서 삭제된 항목 {orphanLedger.orphans.length}건이 원장에 남아 있습니다
+          </div>
+          <div className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+            자금일보 항목은 지워졌는데 원장 반영이 되돌려지지 않은 내역입니다. "원장에서 정리"를 누르면 유입은 삭제되고, 유출은 소진했던 로트 잔액이 복원됩니다.
+          </div>
+          <table className="mt-2 w-full text-[11px] tabular-nums">
+            <thead>
+              <tr className="text-left text-amber-700 dark:text-amber-300">
+                <th className="py-1 pr-2 font-medium">거래일</th>
+                <th className="py-1 pr-2 font-medium">구분</th>
+                <th className="py-1 pr-2 text-right font-medium">금액</th>
+                <th className="py-1 pr-2 text-right font-medium">환율</th>
+                <th className="py-1 pr-2 font-medium">메모</th>
+                <th className="py-1" />
+              </tr>
+            </thead>
+            <tbody>
+              {orphanLedger.orphans.map(o => (
+                <tr key={`${o.direction}-${o.sourceId}`} className="border-t border-amber-200 dark:border-amber-800">
+                  <td className="py-1 pr-2">{o.date}</td>
+                  <td className="py-1 pr-2">{o.direction === 'in' ? '유입' : '유출'}</td>
+                  <td className="py-1 pr-2 text-right">{fmtNumber(o.amount, currency === 'JPY' ? 0 : 2)} {currency}</td>
+                  <td className="py-1 pr-2 text-right">{fmtNumber(o.rate, 2)}</td>
+                  <td className="py-1 pr-2 text-gray-500 dark:text-slate-400">{o.memo ?? ''}</td>
+                  <td className="py-1 text-right whitespace-nowrap">
+                    {!canDeleteFxTrade ? (
+                      <span className="text-gray-400">삭제 권한 필요</span>
+                    ) : purgeTarget === o.sourceId ? (
+                      <>
+                        <button disabled={purging}
+                          onClick={async () => {
+                            setPurging(true)
+                            const err = await orphanLedger.purge(o.sourceId, user?.code ?? 'unknown')
+                            setPurging(false)
+                            setPurgeTarget(null)
+                            setMessage(err ?? '원장에서 정리했습니다.')
+                            if (!err) onChanged()
+                          }}
+                          className="rounded bg-red-600 px-2 py-0.5 font-semibold text-white disabled:opacity-50">
+                          {purging ? '처리 중…' : '정리 실행'}
+                        </button>
+                        <button onClick={() => setPurgeTarget(null)} className="ml-1 text-gray-500 hover:underline">닫기</button>
+                      </>
+                    ) : (
+                      <button onClick={() => setPurgeTarget(o.sourceId)} className="text-red-600 hover:underline dark:text-red-400">
+                        원장에서 정리
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 
