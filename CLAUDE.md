@@ -82,6 +82,7 @@
 | 국면 확정(히스테리시스) · 백테스트 규칙 | `fxRegime.confirmRegime`(전진식, 창 30일) · `runBacktest` 기본 = 실전 리밸런싱 밴드 + 분기 손실 한도 | 직전 N일 전원 일치 방식 · 밴드 무시 백테스트(비교용 `ignoreRebalanceBand` 로만) |
 | **자금일보 외화 항목 → 원장** | `sync_report_item_ledger` RPC + `lib/fxReportItemLedger`(제외 카테고리 규칙, SQL 과 동일) · 페이지의 `addItemWithLedger`/`updateItemWithLedger`/`removeItemWithLedger` | 항목을 원장에 따로 다시 입력, 항목만 지우고 원장 반영을 남기기(삭제 전 반드시 되돌림) |
 | 자금일보 외화 항목 계좌구분(2026-11-26) | `daily_report_items.fx_account_type` + RPC `p_account_type` 전달 · 미리보기 `lib/fxReportItemLedger.previewReportItemOutflow` | 출금 장부환율 수기 입력(원장 FIFO 로트가 정본), 계좌 미지정 신규 반영 |
+| **외화 매각 → 자금일보 입출금**(2026-11-30) | `lib/fxSaleLink`(보고대상일 체결 → 원화 입금+외화 출금 가상 행, 배포일 `FX_SALE_LINK_FROM` 이후만) · `useFxSaleFills` · 입금 계좌 `fx_trade_fills.krw_account` | 매각을 자금일보 항목으로 따로 입력(외화 다리가 원장에 이중 소진), 연동 행을 실제 항목으로 저장(체결 취소 시 잔존) |
 | 밴드 초과분 산출 | `lib/fxBandExceed.ts` | σ×Z 한도 모델을 실무 화면에 복제 |
 | 매각 지시 payload | `buildThresholdOrderPayload` / `registerRegimeOrder` | 화면마다 propose 인자 직접 조립 |
 | **체결(집행)·취소** | **외화거래명세 › 외화매도이력 한 곳** | 다른 화면에 체결 모달 복제 |
@@ -1497,6 +1498,7 @@ baf8ef9 fix: 투자 집행 연동 저장 실패 수정 + 자산 구분(운용/�
 - **`docs/db/fx_report_item_ledger.sql`** ⭐⭐ — 자금일보 외화 항목 → 외화거래명세 **항목 단위 자동 반영** (2026-11-25). 실행 완료(2026-11-25).
 - **`docs/db/fx_report_item_account.sql`** ⭐ — 자금일보 외화 항목 **계좌구분(보통예금/MMDA)** → 입금은 그 계좌 로트, 출금은 그 계좌에서만 FIFO (2026-11-26). 기존 항목(계좌 null)은 기존 방식 유지. **실행 필요**.
 - **`docs/db/fx_report_item_delete_sync.sql`** ⭐ — 자금일보 외화 항목 **삭제 시 원장 반영도 서버가 되돌림**(BEFORE DELETE 트리거 → `sync_report_item_ledger(…, p_remove)`; 처분된 유입이면 삭제 거부) + 결과표에 고아 내역 수(조회만) (2026-11-27). 실행 완료(2026-11-30). 이미 남은 고아는 외화거래명세 탭 "자금일보에서 삭제된 항목" 패널에서 담당자가 정리(`useOrphanReportItemLedger`).
+- **`docs/db/fx_fill_krw_account.sql`** ⭐ — 외화 매각 체결의 **매각대금 입금 원화 계좌**(`fx_trade_fills.krw_account` 보통예금 기본/MMDA) + RPC `set_fx_fill_krw_account`(editor 이상, 법인 범위) (2026-11-30). 체결 RPC 는 건드리지 않고 체결 직후 별도 기록. **실행 필요**. 미실행이어도 자금일보 매각 연동은 동작(전부 보통예금으로 붙음) — MMDA 지정만 실패 안내.
 - **`docs/db/daily_report_approval_withdraw.sql`** ⭐ — 자금일보 **승인 취소**(최종 차수 결재자·master, 사유 필수 → 상태 rejected·confirmed 해제·로그 withdraw, 재상신 시 전원 재승인) + 승인된 일보 **서버 수정 차단** 트리거(daily_report_items 전체, daily_reports 수정·삭제 — 승인 취소 RPC만 예외) + 결재 메일 '반려·취소 이후 승인만 유효' (2026-11-26). **실행 필요**.
   `daily_report_items.fx_rate` + `fx_lots.source_type` 에 `report_item` + RPC `sync_report_item_ledger`(항목 1건 동기화).
   미실행 상태에서도 자금일보 저장은 정상(환율만 빠지고 안내) — 원장 반영만 꺼져 있다.

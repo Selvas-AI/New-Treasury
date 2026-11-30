@@ -32,6 +32,8 @@ import { orderTypeLabel } from '../lib/fxOrderType'
 import { useFxTradeHistory } from '../hooks/useFxTradeHistory'
 import { useFxLedgerReconciliation } from '../hooks/useFxLedgerReconciliation'
 import { useFxLedgerDayActivity } from '../hooks/useFxLedgerDayActivity'
+import { useFxSaleFills } from '../hooks/useFxSaleFills'
+import { saleLinkFlows, saleProceedsKRW, SALE_KRW_ACCOUNTS, SALE_KRW_ACCOUNT_LABEL, isSaleKrwAccount, FX_SALE_LINK_FROM, type SaleKrwAccount } from '../lib/fxSaleLink'
 import { outflowTxnLabel } from '../lib/fxTxnType'
 import { bizDaysBetween } from '../lib/bizDay'
 import FxRateNotice from '../components/common/FxRateNotice'
@@ -375,8 +377,9 @@ const LEDGER_CURRENCIES: FxCode[] = ['USD', 'EUR', 'JPY', 'GBP', 'CNY']
  *   "어제 USD 가 왜 100만 줄었나"를 다른 화면에 가서 찾지 않아도 된다.
  *
  * ⚠ 계좌 대체는 제외한다(같은 통화 내 이동이라 잔액이 변하지 않는다).
- * ⚠ 외화 매각은 대개 USD 감소 + KRW 증가로 **상계**되므로 별도 입출금 항목이 필요 없다.
- *   항목이 필요한 것은 대외 지급(payment)처럼 총자산이 실제로 줄어드는 거래다.
+ * ⚠ 외화 매각은 SaleLinkPanel 이 체결을 읽어 입출금에 자동 연동한다(2026-11-30).
+ *   과거 문구("상계되므로 항목 불필요")는 틀렸다 — 검증은 외화를 현재 시세로 환산해
+ *   체결환율과의 차이만큼 남았고, 자금현황 행별 입출금도 비어 있었다.
  */
 function LedgerDayActivityPanel({ company, txnDate }: { company: Company; txnDate: string }) {
   const { flows, loading } = useFxLedgerDayActivity(company, txnDate)
@@ -396,7 +399,9 @@ function LedgerDayActivityPanel({ company, txnDate }: { company: Company; txnDat
         <>
           <p className="mt-1 text-[11px] text-sky-700 dark:text-sky-400">
             이 날 원장에 기록된 실제 거래입니다 — 아래 잔액 증감의 근거로 참고하세요.
-            매각은 외화 감소와 원화 증가가 상계되므로 별도 입출금 항목이 필요 없습니다.
+            {txnDate >= FX_SALE_LINK_FROM
+              ? '외화 매각은 아래 「외화 매각 자동 연동」으로 입출금에 반영됩니다 — 따로 입력하지 마세요.'
+              : '이 날짜는 매각 자동 연동(배포일 이후) 이전이라, 매각분 입출금은 기존처럼 항목으로 입력돼 있어야 합니다.'}
           </p>
           <table className="mt-2 w-full text-[11px] tabular-nums">
             <thead>
@@ -431,6 +436,66 @@ function LedgerDayActivityPanel({ company, txnDate }: { company: Company; txnDat
         </>
       )}
     </div>
+  )
+}
+
+/**
+ * 외화 매각 자동 연동 (2026-11-30 · lib/fxSaleLink).
+ * 보고대상일 체결을 원화 입금 + 외화 출금 두 다리로 보여준다. 읽기 전용 — 수정·삭제는
+ * 외화거래명세 › 외화매도이력(체결 취소)에서 한다. 입금 계좌만 여기서 바꿀 수 있다.
+ */
+function SaleLinkPanel({ fills, reportDate, editable, onChangeAccount }: {
+  fills: { id: string; currency: string; amount_fx: number; completed_rate: number; krw_account?: string | null }[]
+  reportDate: string
+  editable: boolean
+  onChangeAccount: (fillId: string, account: SaleKrwAccount) => Promise<void>
+}) {
+  const navigate = useNavigate()
+  if (fills.length === 0) return null
+  return (
+    <section className="rounded-xl border border-indigo-200 bg-indigo-50/60 px-5 py-3 dark:border-indigo-800 dark:bg-indigo-950/20">
+      <div className="flex items-center gap-2">
+        <h2 className="text-sm font-semibold text-indigo-800 dark:text-indigo-300">🔗 외화 매각 자동 연동 · {reportDate} 체결 {fills.length}건</h2>
+        <button type="button" onClick={() => navigate('/fx-ledger?tab=orders')}
+          className="ml-auto text-[11px] text-indigo-600 hover:underline dark:text-indigo-400">외화매도이력 →</button>
+      </div>
+      <p className="mt-1 text-[11px] text-indigo-700 dark:text-indigo-400">
+        매각 지시 체결이 입출금 합계·검증에 자동으로 들어갑니다. <b>자금일보 항목으로 따로 입력하지 마세요</b>(이중 계상).
+        은행 수수료로 실제 입금액이 다르면 그 차액만 항목으로 입력합니다.
+      </p>
+      <table className="mt-2 w-full text-xs tabular-nums">
+        <thead>
+          <tr className="text-left text-indigo-600/70 dark:text-indigo-500">
+            <th className="font-medium">통화</th>
+            <th className="text-right font-medium">외화 출금</th>
+            <th className="text-right font-medium">체결환율</th>
+            <th className="text-right font-medium">원화 입금</th>
+            <th className="pl-4 font-medium">입금 계좌</th>
+          </tr>
+        </thead>
+        <tbody className="text-gray-700 dark:text-slate-300">
+          {fills.map(f => {
+            const acct: SaleKrwAccount = isSaleKrwAccount(f.krw_account) ? f.krw_account : 'krw_demand'
+            return (
+              <tr key={f.id}>
+                <td className="py-1">{f.currency}</td>
+                <td className="text-right text-red-600 dark:text-red-400">−{fmtNumber(Number(f.amount_fx), f.currency === 'JPY' ? 0 : 2)}</td>
+                <td className="text-right">{fmtNumber(Number(f.completed_rate), 2)}</td>
+                <td className="text-right text-emerald-700 dark:text-emerald-400">+{saleProceedsKRW(f).toLocaleString()}</td>
+                <td className="pl-4">
+                  {editable ? (
+                    <select value={acct} onChange={e => void onChangeAccount(f.id, e.target.value as SaleKrwAccount)}
+                      className="rounded border border-indigo-200 bg-white px-1.5 py-0.5 text-xs dark:border-indigo-700 dark:bg-slate-800">
+                      {SALE_KRW_ACCOUNTS.map(a => <option key={a} value={a}>{SALE_KRW_ACCOUNT_LABEL[a]}</option>)}
+                    </select>
+                  ) : SALE_KRW_ACCOUNT_LABEL[acct]}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </section>
   )
 }
 
@@ -516,6 +581,11 @@ export default function DailyReportPage() {
     [itemHook.items])
   const ledger = useReportItemLedger(fxItemIds)
   const ledgerBy = user?.label ?? user?.code ?? 'unknown'
+
+  // ── 외화 매각 체결 → 입출금 자동 연동 (2026-11-30 · lib/fxSaleLink) ────────────
+  //   항목을 만들지 않고 보고대상일 체결을 읽어 집계·검증에만 더한다(원장 이중 소진 차단).
+  const sale = useFxSaleFills(resolvedCompany, reportDate)
+  const saleFlows = useMemo(() => saleLinkFlows(sale.fills), [sale.fills])
 
   /** 원장 반영 결과를 알린다 — 실패해도 자금일보 항목 저장은 유지된다 */
   const reportLedgerResult = useCallback((err: string | null, okMsg: string | null) => {
@@ -673,10 +743,19 @@ export default function DailyReportPage() {
       }
     }
 
+    // 외화 매각 연동 행 — 원화 입금은 지정 계좌, 외화 출금은 해당 통화 행
+    let saleIn = 0, saleOut = 0
+    for (const f of saleFlows) {
+      const krw = f.amountKrw ?? summary.toKRW(f.amount, f.currency)
+      if (!byAccount[f.account]) byAccount[f.account] = { inKrw: 0, outKrw: 0, inRaw: 0, outRaw: 0 }
+      if (f.direction === 'in') { byAccount[f.account].inKrw += krw; byAccount[f.account].inRaw += f.amount; saleIn += krw }
+      else                      { byAccount[f.account].outKrw += krw; byAccount[f.account].outRaw += f.amount; saleOut += krw }
+    }
+
     return {
       // invest_eval은 현금 이동 없으므로 운전자금 opIn/opOut에서 제외
-      opIn:      itemHook.items.filter(i => i.direction === 'in'  && i.category !== 'invest_eval_in' ).reduce((s, i) => s + krwAmt(i), 0),
-      opOut:     itemHook.items.filter(i => i.direction === 'out' && i.category !== 'invest_eval_out').reduce((s, i) => s + krwAmt(i), 0),
+      opIn:      saleIn  + itemHook.items.filter(i => i.direction === 'in'  && i.category !== 'invest_eval_in' ).reduce((s, i) => s + krwAmt(i), 0),
+      opOut:     saleOut + itemHook.items.filter(i => i.direction === 'out' && i.category !== 'invest_eval_out').reduce((s, i) => s + krwAmt(i), 0),
       // ⚠ 지분(linked_type='equity')은 운용자금이 아니라 지분·장기투자 섹션 소속이므로 제외한다
       investIn:  itemHook.items.filter(i => i.direction === 'out' && i.category === 'invest_execute' && i.linked_type !== 'equity').reduce((s, i) => s + krwAmt(i), 0),
       investOut: itemHook.items.filter(i => i.direction === 'in'  && i.category === 'invest_return'  && i.linked_type !== 'equity').reduce((s, i) => s + krwAmt(i), 0),
@@ -692,7 +771,7 @@ export default function DailyReportPage() {
       byEquityFlow,
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [itemHook.items, summary.toKRW, summary.investLabelById, summary.loanLabelById, summary.equityNameById])
+  }, [itemHook.items, saleFlows, summary.toKRW, summary.investLabelById, summary.loanLabelById, summary.equityNameById])
 
   // 활성 계좌 목록 (daily 데이터에서 추출)
   const activeAccounts = useMemo(() => {
@@ -1071,8 +1150,11 @@ export default function DailyReportPage() {
       if (i.currency && i.currency !== 'KRW') return summary.toKRW(i.amount, i.currency)
       return i.amount_krw ?? i.amount
     }
-    const inTotal  = itemHook.items.filter(i => i.direction === 'in'  && i.category !== 'invest_eval_in' ).reduce((s, i) => s + krwAmt(i), 0)
-    const outTotal = itemHook.items.filter(i => i.direction === 'out' && i.category !== 'invest_eval_out').reduce((s, i) => s + krwAmt(i), 0)
+    // 외화 매각 연동 — 원화 다리는 확정 매각대금, 외화 다리는 잔액 증감과 같은 현재 시세
+    const saleKrw = (dir: 'in' | 'out') => saleFlows.filter(f => f.direction === dir)
+      .reduce((s, f) => s + (f.amountKrw ?? summary.toKRW(f.amount, f.currency)), 0)
+    const inTotal  = saleKrw('in')  + itemHook.items.filter(i => i.direction === 'in'  && i.category !== 'invest_eval_in' ).reduce((s, i) => s + krwAmt(i), 0)
+    const outTotal = saleKrw('out') + itemHook.items.filter(i => i.direction === 'out' && i.category !== 'invest_eval_out').reduce((s, i) => s + krwAmt(i), 0)
     // 잔액 증감: daily.fx_krw(저장값) 대신 raw FX 필드 × 현재 시세로 재계산
     const calcAtCurrentRate = (d: DailyRecord | null): number => {
       if (!d) return 0
@@ -1088,7 +1170,7 @@ export default function DailyReportPage() {
     const isValid = hasData && Math.abs(diff) < 1
     return { inTotal, outTotal, prevKRW, currKRW, delta, diff, hasData, isValid }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [itemHook.items, summary.prevDaily, summary.currDaily, summary.toKRW])
+  }, [itemHook.items, saleFlows, summary.prevDaily, summary.currDaily, summary.toKRW])
 
   // ── 액션 핸들러 ──────────────────────────────────────────────
   async function handleSubmit() {
@@ -1394,6 +1476,16 @@ export default function DailyReportPage() {
                 onDeltaClick={handleDeltaClick}
               />
             </section>
+
+            {/* 외화 매각 자동 연동 (2026-11-30) */}
+            <SaleLinkPanel
+              fills={sale.fills} reportDate={reportDate}
+              editable={!isReadOnly && canEdit()}
+              onChangeAccount={async (id, acct) => {
+                const err = await sale.setKrwAccount(id, acct)
+                if (err) toast.error(err)
+              }}
+            />
 
             {/* S3: 입금/출금 내역 */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

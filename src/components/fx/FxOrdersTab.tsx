@@ -681,9 +681,10 @@ export function FxOrdersTab({ company, currency, pendingOrders, initialOrderId, 
           <CompleteTradeModal
             record={rec}
             onClose={() => setCompleteTarget(null)}
-            onSubmit={async (amount, rate, fillDate, accountType) => {
-              const { error } = await hist.fillTrade(rec.id, amount, rate, fillDate, user?.label ?? '', accountType)
+            onSubmit={async (amount, rate, fillDate, accountType, krwAccount) => {
+              const { error, krwWarning } = await hist.fillTrade(rec.id, amount, rate, fillDate, user?.label ?? '', accountType, krwAccount)
               if (error) return error.message ?? String(error)
+              if (krwWarning) setMessage(`체결은 등록됐습니다. ${krwWarning}`)
               doFetch(); onChanged()
               return null
             }}

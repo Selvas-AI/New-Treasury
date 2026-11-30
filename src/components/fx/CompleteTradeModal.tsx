@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { SALE_KRW_ACCOUNTS, SALE_KRW_ACCOUNT_LABEL, type SaleKrwAccount } from '../../lib/fxSaleLink'
 import { todayStr } from '../../lib/bizDay'
 import { fmtKRW, fmtNumber } from '../../lib/format'
 import { useFxLots } from '../../hooks/useFxLots'
@@ -28,7 +29,7 @@ import type { FxTradeRecord } from '../../types'
  */
 export function CompleteTradeModal({ record, onSubmit, onClose }: {
   record: FxTradeRecord
-  onSubmit: (amount: number, rate: number, fillDate: string, accountType: string | null) => Promise<string | null>
+  onSubmit: (amount: number, rate: number, fillDate: string, accountType: string | null, krwAccount: SaleKrwAccount) => Promise<string | null>
   onClose: () => void
 }) {
   const remaining = Math.max(0, record.amount_fx - (record.filled_amount ?? 0))
@@ -38,6 +39,8 @@ export function CompleteTradeModal({ record, onSubmit, onClose }: {
   // 출금 계좌 — 달러 매각은 보통예금·MMDA 어느 쪽에서도 나갈 수 있다(회사 규칙 표).
   // 'auto' = 정책 우선순위를 따름.
   const [account, setAccount] = useState<'auto' | 'demand_deposit' | 'mmda' | 'term_deposit'>('auto')
+  // 매각대금 입금 원화 계좌 — 자금일보 자동 연동이 이 행에 입금으로 붙인다(lib/fxSaleLink)
+  const [krwAccount, setKrwAccount] = useState<SaleKrwAccount>('krw_demand')
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
@@ -70,7 +73,7 @@ export function CompleteTradeModal({ record, onSubmit, onClose }: {
     if (!rate || !amtNum || overRemaining) return
     setSaving(true)
     setErr(null)
-    const error = await onSubmit(amtNum, Number(rate), fillDate, account === 'auto' ? null : account)
+    const error = await onSubmit(amtNum, Number(rate), fillDate, account === 'auto' ? null : account, krwAccount)
     setSaving(false)
     if (error) setErr(error)
     else onClose()
@@ -120,6 +123,15 @@ export function CompleteTradeModal({ record, onSubmit, onClose }: {
               <option value="mmda">{ACCOUNT_TYPE_LABEL.mmda}</option>
               <option value="term_deposit">{ACCOUNT_TYPE_LABEL.term_deposit}</option>
             </select>
+            <label className="text-xs font-medium text-gray-600 dark:text-slate-300 block mb-1">매각대금 입금 계좌 (원화)</label>
+            <select value={krwAccount} onChange={e => setKrwAccount(e.target.value as SaleKrwAccount)}
+              className="w-full text-sm border border-gray-300 dark:border-slate-600 rounded-lg px-3 py-2
+                         bg-white dark:bg-slate-700 text-gray-900 dark:text-white mb-1">
+              {SALE_KRW_ACCOUNTS.map(a => <option key={a} value={a}>{SALE_KRW_ACCOUNT_LABEL[a]}</option>)}
+            </select>
+            <p className="text-[11px] text-gray-400 dark:text-slate-500 mb-3">
+              자금일보 입출금에 자동 연동됩니다 — 원화 입금은 이 계좌, 외화 출금은 해당 통화 행. 자금일보에 따로 입력하지 마세요.
+            </p>
             <label className="text-xs font-medium text-gray-600 dark:text-slate-300 block mb-1">실제 체결 환율</label>
             <input type="number" step="0.01" value={rate}
               onChange={e => setRate(e.target.value)}

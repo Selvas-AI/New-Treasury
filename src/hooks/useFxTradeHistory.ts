@@ -18,6 +18,8 @@
  */
 import { useState, useCallback, useEffect } from 'react'
 import { restSelect, restInsert, restUpdate, restDelete, restRpc } from '../lib/supabase'
+import type { SaleKrwAccount } from '../lib/fxSaleLink'
+import { setFxFillKrwAccount } from './useFxSaleFills'
 import type { FxOrderType } from '../lib/fxOrderType'
 import { generateUUID } from '../lib/format'
 import type { FxTradeRecord, FxTradeFill, FxLotConsumption, Company } from '../types'
@@ -224,14 +226,29 @@ export function useFxTradeHistory(company?: Company | null) {
     id: string, fillAmount: number, completedRate: number, fillDate: string, completedBy: string,
     /** 출금 계좌유형 — 달러 매각은 보통예금·MMDA 어느 쪽에서도 나갈 수 있다(회사 규칙) */
     accountType?: string | null,
-  ) => {
+    /**
+     * 매각대금 입금 원화 계좌 — 자금일보 자동 연동이 어느 행에 입금으로 붙일지 정한다.
+     * 체결 RPC 는 그대로 두고 체결 직후 별도 RPC 로 기록한다(docs/db/fx_fill_krw_account.sql).
+     * ⚠ 이 기록이 실패해도 **체결은 이미 끝났다** — 오류로 돌려주면 모달이 남아 재제출 → 이중 체결.
+     *   그래서 error 가 아니라 krwWarning 으로 돌려준다.
+     */
+    krwAccount: SaleKrwAccount = 'krw_demand',
+  ): Promise<{ data: unknown; error: { message?: string } | null; krwWarning?: string | null }> => {
     const rec = data.find(r => r.id === id)
     const { data: lots } = rec ? await restSelect('fx_lots', { match: { company: rec.company, currency: rec.currency }, limit: 1 }) : { data: [] }
-    if ((lots ?? []).length > 0) return restRpc('complete_fx_trade_fill', {
-      p_trade_id: id, p_fill_amount: fillAmount, p_completed_rate: completedRate,
-      p_fill_date: fillDate, p_completed_by: completedBy,
-      p_account_type: accountType ?? null,
-    })
+    if ((lots ?? []).length > 0) {
+      const res = await restRpc('complete_fx_trade_fill', {
+        p_trade_id: id, p_fill_amount: fillAmount, p_completed_rate: completedRate,
+        p_fill_date: fillDate, p_completed_by: completedBy,
+        p_account_type: accountType ?? null,
+      })
+      if (res.error || krwAccount === 'krw_demand') return res   // 기본값과 같으면 기록할 것이 없다
+      const fillId = (res.data as unknown as { fill_id?: string } | null)?.fill_id
+      const krwWarning = fillId
+        ? await setFxFillKrwAccount(fillId, krwAccount)
+        : '체결은 등록됐지만 입금 계좌를 기록하지 못했습니다 — 자금일보 연동 행에서 계좌를 바꿔 주세요.'
+      return { ...res, krwWarning }
+    }
     // 폴백: FIFO 로트 없이 체결 기록만 남긴다.
     const acqRate   = rec?.acq_rate ?? null
     const fillPnl   = acqRate != null ? Math.round((completedRate - acqRate) * fillAmount) : 0
@@ -242,13 +259,14 @@ export function useFxTradeHistory(company?: Company | null) {
       : completedRate
     const newPnl     = (rec?.completed_pnl ?? 0) + fillPnl
     const newStatus  = rec && newFilled >= rec.amount_fx - 0.000001 ? '완료' : '부분체결'
+    const fallbackFillId = generateUUID()
     const { error: fillErr } = await restInsert('fx_trade_fills', {
-      id: generateUUID(), trade_id: id, company: rec?.company, currency: rec?.currency,
+      id: fallbackFillId, trade_id: id, company: rec?.company, currency: rec?.currency,
       fill_date: fillDate, amount_fx: fillAmount, completed_rate: completedRate,
       realized_pnl: fillPnl, completed_by: completedBy,
     })
     if (fillErr) return { data: null, error: fillErr }
-    return restUpdate('fx_trade_history', {
+    const upd = await restUpdate('fx_trade_history', {
       filled_amount: newFilled, status: newStatus, completed_rate: newRate,
       // F-22: completed_at = 마지막 체결일(서버 RPC 와 같은 규칙). 실행 시각을 쓰면
       //   소급 체결이 오늘 체결된 것처럼 기록된다.
@@ -256,6 +274,8 @@ export function useFxTradeHistory(company?: Company | null) {
       completed_at: `${[fillDate, rec?.completed_at?.slice(0, 10) ?? ''].sort().pop()}T00:00:00.000Z`,
       completed_by: completedBy,
     }, { id })
+    if (upd.error || krwAccount === 'krw_demand') return upd
+    return { ...upd, krwWarning: await setFxFillKrwAccount(fallbackFillId, krwAccount) }
   }, [data])
 
   /** B패턴: 지시 전체 취소(원복). */
