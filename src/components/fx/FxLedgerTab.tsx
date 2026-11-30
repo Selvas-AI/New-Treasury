@@ -251,7 +251,13 @@ export function FxLedgerTab({
         </div>
       )}
 
-      {/* 자금일보에서 삭제된 항목이 원장에 남긴 기록 — 있을 때만 표시 */}
+      {/* 자금일보에서 삭제된 항목이 원장에 남긴 기록 — 없을 때도 한 줄로 상태를 알린다
+          (패널이 통째로 숨으면 "기능이 없다"와 "정리할 게 없다"를 구분할 수 없다 — 2026-11-30 실무 문의) */}
+      {!orphanLedger.loading && orphanLedger.orphans.length === 0 && (
+        <div className="text-[11px] text-gray-400 dark:text-slate-500">
+          ✓ 자금일보에서 삭제된 항목이 원장에 남아 있지 않습니다 ({currency})
+        </div>
+      )}
       {orphanLedger.orphans.length > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-900/20">
           <div className="text-xs font-semibold text-amber-800 dark:text-amber-200">
