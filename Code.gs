@@ -123,8 +123,9 @@ function fetchViaPublicData(code6, basDt) {
     //    stckIscd 는 이 API가 인식하지 못하는 파라미터 → basDt 만 적용되어
     //    "그 날짜의 첫 번째 종목"이 반환되는 치명 버그 발생(엉뚱한 주가).
     //    numOfRows 를 넉넉히 받아 srtnCd === code6 인 행을 직접 선택해 안전성 확보.
-    const url = 'https://apis.data.go.kr/1160100/service/'
-              + 'GetStockSecuritiesInfoService/getStockPriceInfo'
+    // 2026-12 V2 이전 — 구 주소는 폐기됨(채권 시세와 동일)
+    const url = 'https://apis.data.go.kr/1160100/'
+              + 'GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2'
               + '?serviceKey=' + encodeURIComponent(apiKey)
               + '&resultType=json'
               + '&numOfRows=20&pageNo=1'
@@ -281,30 +282,42 @@ function fetchBondPrice(e) {
     if (!apiKey) return createResponse({ success: false, error: 'API 키 없음' }, 500);
 
     // basDt 없으면 최근 10일치 조회 → 가장 최근 유효 데이터 사용 (T+1 지연 대응)
-    const numRows = basDt ? '3' : '10';
-    let url = 'https://apis.data.go.kr/1160100/service/'
-            + 'GetBondSecuritiesInfoService/getBondPriceInfo'
+    // ⚠ 2026-12 공공데이터포털이 V2 로 이전 — 구 주소(/service/GetBondSecuritiesInfoService/
+    //   getBondPriceInfo)는 "해당 오픈API 서비스가 없거나 폐기됨"(HTTP 400)을 돌려준다.
+    //   신 주소: /1160100/GetBondSecuritiesInfoService_V2/getBondPriceInfo_V2 (/service/ 없음)
+    // V2 명세에는 정렬 파라미터가 없다 → 최근 3주 범위를 받아 basDt 최대값을 직접 고른다.
+    let url = 'https://apis.data.go.kr/1160100/'
+            + 'GetBondSecuritiesInfoService_V2/getBondPriceInfo_V2'
             + '?serviceKey=' + encodeURIComponent(apiKey)
-            + '&resultType=json&numOfRows=' + numRows
+            + '&resultType=json&numOfRows=' + (basDt ? '3' : '30')
             + '&isinCd=' + encodeURIComponent(isinCd);
     if (basDt) url += '&basDt=' + basDt;
     else {
-      // basDt 미지정 시 최근 날짜부터 내림차순으로 조회
-      url += '&beginBasDt=&endBasDt=&sortField=basDt&sortOrder=desc';
+      const from = new Date(); from.setDate(from.getDate() - 21);
+      url += '&beginBasDt=' + Utilities.formatDate(from, 'Asia/Seoul', 'yyyyMMdd');
     }
 
     const resp = UrlFetchApp.fetch(url, { method:'get', muteHttpExceptions:true, timeout:TIMEOUT_MS });
-    if (resp.getResponseCode() !== 200) return createResponse({ success:false, error:'HTTP ' + resp.getResponseCode() }, 502);
+    if (resp.getResponseCode() !== 200) {
+      // 공공데이터포털은 키 만료·미승인도 HTTP 400 + returnAuthMsg 로 돌려준다.
+      // 상태코드만 넘기면 원인을 알 수 없어(2026-12-11 실장애) 사유 문구를 함께 전달한다.
+      // ⚠ 요청 URL 은 절대 넣지 않는다 — serviceKey 가 노출된다(세션20차 ECOS 키 노출 사고).
+      const body = resp.getContentText();
+      const why  = (body.match(/"returnAuthMsg"\s*:\s*"([^"]*)"/) || body.match(/<returnAuthMsg>([^<]*)/) || [])[1]
+                || (body.match(/"errMsg"\s*:\s*"([^"]*)"/) || [])[1] || '';
+      return createResponse({ success:false, error:'HTTP ' + resp.getResponseCode() + (why ? ' · ' + why : '') }, 502);
+    }
 
     const data  = JSON.parse(resp.getContentText());
     const items = data.response && data.response.body && data.response.body.items && data.response.body.items.item;
 
     let item = null;
-    if (Array.isArray(items)) {
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].clprPrc && parseFloat(items[i].clprPrc) > 0) { item = items[i]; break; }
-      }
-    } else if (items && items.clprPrc) { item = items; }
+    // 응답 순서를 믿지 않고 기준일(basDt)이 가장 최근인 유효 행을 고른다
+    const list = Array.isArray(items) ? items : (items ? [items] : []);
+    for (let i = 0; i < list.length; i++) {
+      if (!(list[i].clprPrc && parseFloat(list[i].clprPrc) > 0)) continue;
+      if (!item || String(list[i].basDt) > String(item.basDt)) item = list[i];
+    }
 
     if (!item) return createResponse({ success:false, error: isinCd + ' 데이터 없음' }, 404);
 
