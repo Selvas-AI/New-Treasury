@@ -22,7 +22,7 @@ import { buildBasketDecision, type BasketDecision, type BasketCurrencyInput } fr
 import { FX_OPS_PARAM_KEYS, regimeOpsFallback } from '../lib/fxRegimeInputs'
 import { REGIME_SNAPSHOT_KEYS, BASKET_SNAPSHOT_CURRENCY } from '../lib/fxRegimeSnapshot'
 import { todayStr } from '../lib/bizDay'
-import { parseAccountPriority } from '../lib/fxLots'
+import { fifoAcqRate, parseAccountPriority } from '../lib/fxLots'
 import { useQuarterRealizedLoss } from './useQuarterRealizedLoss'
 import type { RegimeOrderCurrencyInfo } from '../lib/fxRegimeOrder'
 import type { TreasuryContext } from '../lib/fxRegime'
@@ -117,15 +117,19 @@ export function useFxBasketDecision(company: Company, opts: {
       lUSD.lots, lEUR.lots, lJPY.lots, lGBP.lots,
       lUSD.totalAmount, lEUR.totalAmount, lJPY.totalAmount, lGBP.totalAmount])
 
+  const priorityText = params.getText('fx_fifo_account_priority')
   const lotsInfo = useMemo(() => {
+    const priority = parseAccountPriority(priorityText)
     const info = (l: typeof lUSD): RegimeOrderCurrencyInfo => ({
       bookRate: l.bookRate,
+      // ⭐ 이번에 소진될 로트 기준 취득환율 — 서버 FIFO 와 같은 순서(정책 우선순위·정기예금 만기 제외)
+      acqRateFor: (amountFx: number) => fifoAcqRate(l.lots, amountFx, today, priority)?.rate ?? null,
       // 로트가 없으면(원장 미적용 통화) 재고 제한을 두지 않는다 — 서버가 체결 시 막는다
       availableFx: l.lots.length ? l.availableAmount : null,
     })
     return { USD: info(lUSD), EUR: info(lEUR), JPY: info(lJPY), GBP: info(lGBP) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lUSD.lots, lEUR.lots, lJPY.lots, lGBP.lots])
+  }, [lUSD.lots, lEUR.lots, lJPY.lots, lGBP.lots, priorityText, today])
 
   return useMemo(() => ({ ...decision, lotsInfo, loading, ready }), [decision, lotsInfo, loading, ready])
 }

@@ -9,6 +9,7 @@ import { FillConsumptionCard } from './FillConsumptionDetail'
 import { orderTypeLabel } from '../../lib/fxOrderType'
 import { addBizDays, bizDaysBetween, todayStr } from '../../lib/bizDay'
 import type { Company, FxTradeRecord, FxTradeFill, FxLotConsumption } from '../../types'
+import { fifoAcqRate, type FxLot } from '../../lib/fxLots'
 
 const FX_CODES = ['USD', 'EUR', 'JPY', 'GBP', 'CNY']
 const STATUS_LIST = ['발의', '승인', '부분체결', '완료', '취소']
@@ -205,9 +206,15 @@ function actualAcqRate(r: { completed_rate: number | null; completed_pnl: number
   return r.completed_rate - r.completed_pnl / filled
 }
 
-export function FxOrdersTab({ company, currency, pendingOrders, initialOrderId, onChanged }: {
+export function FxOrdersTab({ company, currency, pendingOrders, initialOrderId, onChanged, lots = [], accountPriority }: {
   company: Company
   currency: string
+  /**
+   * 선택 통화의 FIFO 로트(useFxLots) — 미체결 지시의 취득환율을 **현재 소진 예정 로트** 기준으로
+   * 다시 보여주는 데만 쓴다. 저장값(acq_rate)은 발의 당시 근거라 고치지 않는다(2026-12-11).
+   */
+  lots?: FxLot[]
+  accountPriority?: Record<string, number>
   /**
    * 법인 단위 **미완료(발의/승인/부분체결) 매각 지시 전량**. 페이지가 A패턴 훅
    * (`useFxTradeHistory(company)`, 기간·통화 필터 없음)에서 넘겨준다.
@@ -228,6 +235,29 @@ export function FxOrdersTab({ company, currency, pendingOrders, initialOrderId, 
   //   사용자 관리 권한 트리의 '외화거래명세 › 삭제' 체크가 화면에 반영되지 않는다.
   const canDeleteFxTrade = canAction('fx_trade', 'delete')
   const canWriteFxTrade = canAction('fx_trade', 'write')
+
+  /**
+   * 미체결(발의·승인) 지시의 **현재 FIFO 기준** 취득환율 추정.
+   * 대기 지시가 여러 건이면 각자 다른 로트를 소진하므로, 발의일 순으로 앞 지시 수량만큼
+   * 건너뛴 구간의 평균을 준다(실제 체결 순서가 다르면 조금 달라질 수 있다 — 추정치다).
+   */
+  const pendingAcqEstimate = useMemo(() => {
+    const out = new Map<string, number>()
+    if (lots.length === 0) return out
+    const today = todayStr()
+    const queue = pendingOrders
+      .filter(o => o.currency === currency && o.direction === 'sell' && (o.status === '발의' || o.status === '승인' || o.status === '부분체결'))
+      .sort((a, b) => a.trade_date.localeCompare(b.trade_date) || (a.created_at ?? '').localeCompare(b.created_at ?? ''))
+    let skip = 0
+    for (const o of queue) {
+      const rem = Math.max(0, o.amount_fx - (o.filled_amount ?? 0))
+      if (rem <= 0) continue
+      const est = fifoAcqRate(lots, rem, today, accountPriority, skip)
+      if (est) out.set(o.id, est.rate)
+      skip += rem
+    }
+    return out
+  }, [lots, pendingOrders, currency, accountPriority])
   const hist = useFxTradeHistory()
 
   const companies = getCompanyNames()
@@ -591,26 +621,48 @@ export function FxOrdersTab({ company, currency, pendingOrders, initialOrderId, 
                           {fmtNumber(r.amount_fx, r.currency === 'JPY' ? 0 : 2)}
                         </td>
                         <td className="px-3 py-2.5 tabular-nums text-right text-gray-600 dark:text-slate-400 whitespace-nowrap">
-                          {r.acq_rate != null ? fmtNumber(r.acq_rate, 2) : <span className="text-gray-300 dark:text-slate-600">—</span>}
                           {(() => {
+                            // 주 값: 체결분이 있으면 실제(FIFO 소진 로트) · 미체결이면 현재 FIFO 추정 · 없으면 발의 시 저장값
                             const actual = actualAcqRate(r)
-                            if (actual == null || r.acq_rate == null || Math.abs(actual - r.acq_rate) < 0.005) return null
+                            const est = actual == null ? pendingAcqEstimate.get(r.id) ?? null : null
+                            const primary = actual ?? est ?? r.acq_rate
+                            const showStored = r.acq_rate != null && primary != null && Math.abs(primary - r.acq_rate) >= 0.005
+                            if (primary == null) return <span className="text-gray-300 dark:text-slate-600">—</span>
                             return (
-                              <span className="block text-[10px] text-sky-600 dark:text-sky-400"
-                                title="체결된 FIFO 로트의 실제 가중평균 장부환율 — 확정 환차손익은 이 값 기준입니다.">
-                                실제 {fmtNumber(actual, 2)}
-                              </span>
+                              <>
+                                <span className={actual != null ? 'font-medium text-gray-800 dark:text-slate-200' : ''}
+                                  title={actual != null ? '체결된 FIFO 로트의 실제 가중평균 장부환율 — 확정 환차손익은 이 값 기준입니다.'
+                                    : est != null ? '지금 체결하면 소진될 FIFO 로트의 가중평균(추정) — 정책 계좌 우선순위·정기예금 만기 제외 반영'
+                                    : '발의 시 저장한 취득환율'}>
+                                  {fmtNumber(primary, 2)}
+                                </span>
+                                {est != null && <span className="block text-[10px] text-sky-600 dark:text-sky-400">현재 FIFO 추정</span>}
+                                {showStored && (
+                                  <span className="block text-[10px] text-gray-400 dark:text-slate-500"
+                                    title="발의 당시 저장된 값(보유 전체 평균이었을 수 있음). 감사 추적용으로 그대로 보존합니다.">
+                                    발의 시 {fmtNumber(r.acq_rate!, 2)}
+                                  </span>
+                                )}
+                              </>
                             )
                           })()}
                         </td>
                         <td className="px-3 py-2.5 tabular-nums text-right text-gray-600 dark:text-slate-400 whitespace-nowrap">
                           {r.trade_rate != null ? fmtNumber(r.trade_rate, 2) : <span className="text-gray-300 dark:text-slate-600">—</span>}
                         </td>
-                        <td className={`px-3 py-2.5 tabular-nums text-right whitespace-nowrap font-medium ${pnlColor(r.fx_pnl)}`}>
-                          {r.fx_pnl != null
-                            ? `${r.fx_pnl >= 0 ? '▲' : '▼'} ${fmtKRW(Math.abs(r.fx_pnl))}`
-                            : <span className="text-gray-300 dark:text-slate-600">—</span>}
-                        </td>
+                        {(() => {
+                          // 미체결 지시는 현재 FIFO 추정 취득환율로 다시 계산해 보여준다(저장값은 title 로만)
+                          const est = (r.filled_amount ?? 0) > 0 ? null : pendingAcqEstimate.get(r.id) ?? null
+                          const pnl = est != null && r.trade_rate != null ? Math.round((r.trade_rate - est) * r.amount_fx) : r.fx_pnl
+                          return (
+                            <td className={`px-3 py-2.5 tabular-nums text-right whitespace-nowrap font-medium ${pnlColor(pnl)}`}
+                              title={est != null && r.fx_pnl != null ? `현재 FIFO 기준 재계산 · 발의 시 저장값 ${r.fx_pnl >= 0 ? '+' : '−'}${fmtKRW(Math.abs(r.fx_pnl))}` : undefined}>
+                              {pnl != null
+                                ? `${pnl >= 0 ? '▲' : '▼'} ${fmtKRW(Math.abs(pnl))}`
+                                : <span className="text-gray-300 dark:text-slate-600">—</span>}
+                            </td>
+                          )
+                        })()}
                         <td className="px-3 py-2.5 tabular-nums text-right text-gray-600 dark:text-slate-400 whitespace-nowrap">
                           {r.completed_rate != null ? fmtNumber(r.completed_rate, 2) : <span className="text-gray-300 dark:text-slate-600">—</span>}
                         </td>

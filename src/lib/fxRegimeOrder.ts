@@ -15,8 +15,13 @@ import type { FxAllocationRow } from './fxBandExceed'
 import type { FxCode } from './treasuryCalc'
 
 export interface RegimeOrderCurrencyInfo {
-  /** FIFO 잔존 장부환율 — 없으면 예상 손익을 남기지 않는다 */
+  /** FIFO 잔존 장부환율(보유 전체 평균) — acqRateFor 가 없을 때만 쓰는 폴백 */
   bookRate: number | null
+  /**
+   * 이 수량을 지금 매도하면 소진될 로트의 가중평균 장부환율(lib/fxLots.fifoAcqRate).
+   * ⭐ 취득환율은 이것이 정본이다 — 보유 전체 평균은 팔지 않는 정기예금까지 섞인다(2026-12-11).
+   */
+  acqRateFor?: (amountFx: number) => number | null
   /** 지금 환전 가능한 수량(정기예금 만기 전 제외). 로트가 없으면 null = 제한 없음 */
   availableFx: number | null
 }
@@ -90,7 +95,9 @@ export function buildRegimeOrderPayloads(input: {
         reason: '환전 가능 재고 부족(정기예금 만기 전 금액 제외) — 다른 통화로 넘기지 않습니다' })
     }
     if (amount <= 0) continue
-    const book = info?.bookRate != null && info.bookRate > 0 ? info.bookRate : null
+    const fifo = info?.acqRateFor?.(amount) ?? null
+    const book = fifo != null && fifo > 0 ? fifo
+      : info?.bookRate != null && info.bookRate > 0 ? info.bookRate : null
     payloads.push({
       company: input.company,
       trade_date: input.today,

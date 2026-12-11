@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  consumeFifoLots, previewFifoConsumption, weightedBookRate,
+  consumeFifoLots, previewFifoConsumption, weightedBookRate, fifoAcqRate,
   isLotAvailable, availableAmount, parseAccountPriority,
   expectedTermInterestFx, interestStartDate, type FxLot,
 } from './fxLots'
@@ -184,5 +184,33 @@ describe('시점 무결성 — 처분일 이후에 생긴 로트는 소진하지
   it('환전 가능액도 같은 규칙 — 미래 날짜로 등록된 유입은 오늘 가능액에 들어가지 않는다', () => {
     const book = [lot({ remainingAmount: 100 }), lot({ id: 'f', acquiredDate: '2099-01-01', remainingAmount: 50 })]
     expect(availableAmount(book, '2026-11-25')).toBe(100)
+  })
+})
+
+describe('fifoAcqRate — 매각 지시 취득환율 (2026-12-11 리포트)', () => {
+  // 실사례 구조: 보통예금은 1,32x 원대, 만기 전 정기예금은 1,5xx 원대.
+  // 보유 전체 평균은 정기예금까지 섞여 1,450 근처로 고정돼 보였다.
+  const pool: FxLot[] = [
+    lot({ id: 'dd1', acquiredDate: '2026-10-01', remainingAmount: 300, acqRate: 1320 }),
+    lot({ id: 'dd2', acquiredDate: '2026-11-01', remainingAmount: 300, acqRate: 1330 }),
+    lot({ id: 'td', acquiredDate: '2026-03-01', remainingAmount: 1000, acqRate: 1513.5,
+      accountType: 'term_deposit', maturityDate: '2027-03-01' }),
+  ]
+
+  it('만기 전 정기예금을 섞지 않고 이번에 소진될 로트만 평균낸다', () => {
+    expect(weightedBookRate(pool)!).toBeGreaterThan(1440)   // 전체 평균은 정기예금에 끌려 올라간다
+    expect(fifoAcqRate(pool, 300, '2026-12-11')!.rate).toBeCloseTo(1320, 6)
+    expect(fifoAcqRate(pool, 400, '2026-12-11')!.rate).toBeCloseTo((300 * 1320 + 100 * 1330) / 400, 6)
+  })
+
+  it('앞선 대기 지시 수량만큼 건너뛴 구간을 평균낸다', () => {
+    expect(fifoAcqRate(pool, 100, '2026-12-11', undefined, 300)!.rate).toBeCloseTo(1330, 6)
+    expect(fifoAcqRate(pool, 200, '2026-12-11', undefined, 200)!.rate).toBeCloseTo(1325, 6)
+  })
+
+  it('환전 가능 재고를 넘으면 덮인 부분만, 하나도 없으면 null', () => {
+    expect(fifoAcqRate(pool, 1000, '2026-12-11')!.covered).toBe(600)
+    expect(fifoAcqRate(pool, 100, '2026-12-11', undefined, 600)).toBeNull()
+    expect(fifoAcqRate([], 100)).toBeNull()
   })
 })

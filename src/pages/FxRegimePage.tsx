@@ -636,8 +636,10 @@ export default function FxRegimePage() {
   }): Promise<string | null> => {
     const { error } = await actualTradeHistory.propose(buildThresholdOrderPayload({
       company, currency: input.currency, amountFx: input.amountFx, rate: input.rate,
-      acqRate: input.currency === currency && treasuryInputs.avgAcquisitionRate > 0
-        ? treasuryInputs.avgAcquisitionRate : null,
+      // ⭐ 이번에 소진될 로트 기준(fifoAcqRate). 보유 전체 평균은 정기예금까지 섞여 부풀려진다(2026-12-11)
+      acqRate: basket.lotsInfo[input.currency]?.acqRateFor?.(input.amountFx)
+        ?? (input.currency === currency && treasuryInputs.avgAcquisitionRate > 0
+          ? treasuryInputs.avgAcquisitionRate : null),
       excessKRW: input.excessKRW,
       createdBy: user?.label ?? user?.code ?? 'unknown',
       origin: 'FX 리짐 전략',
@@ -645,7 +647,7 @@ export default function FxRegimePage() {
     if (error) return error.message ?? '등록 실패'
     await actualTradeHistory.load()
     return null
-  }, [company, currency, actualTradeHistory, treasuryInputs.avgAcquisitionRate, user])
+  }, [company, currency, actualTradeHistory, treasuryInputs.avgAcquisitionRate, basket.lotsInfo, user])
 
   // 정책 밴드 상한 대비 전사 외화 보유 — 분자·분모는 usePolicyDashboard(SSOT) 그대로.
   const bandExceed = useMemo(() => computeFxBandExceed(policyData, params), [policyData, params])

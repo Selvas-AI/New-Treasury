@@ -19,6 +19,7 @@ import FxRegimeStandardTab from './FxRegimeStandardTab'
 import { useFxTradeHistory } from '../../hooks/useFxTradeHistory'
 import { useToast } from '../../contexts/ToastProvider'
 import { addBizDays, bizDaysBetween, todayStr } from '../../lib/bizDay'
+import { fifoAcqRate, parseAccountPriority } from '../../lib/fxLots'
 import type { Company, FxCode, FxTradeRecord } from '../../types'
 
 // 4개 통화 (ECOS 지원 통화만 — CNY 제외)
@@ -467,8 +468,13 @@ export default function FxPolicyTab({ company }: { company: Company }) {
   // 취득환율을 비워두면 해당 통화의 **FIFO 잔존 장부환율**을 쓴다.
   // ⚠ 과거엔 비워두면 acq_rate=null 로 저장돼 예상 손익이 기록되지 않았다(F-11).
   const tradeLots = useFxLots(company, tradeModal?.code ?? 'USD')
+  // ⭐ 비워두면 **이번에 소진될 로트**의 가중평균(fifoAcqRate). 보유 전체 평균(bookRate)은
+  //   팔지 않는 정기예금까지 섞여 예상 손익이 부풀려진다(2026-12-11). 수량 미입력 시에만 전체 평균.
+  const fifoPriorityText = params.getText('fx_fifo_account_priority')
+  const tradeFifoAcq = useMemo(() => fifoAcqRate(tradeLots.lots, Number(tradeAmt) || 0, todayStr(),
+    parseAccountPriority(fifoPriorityText))?.rate ?? null, [tradeLots.lots, tradeAmt, fifoPriorityText])
   const effectiveAcqRate: number | null =
-    Number(String(tradeAcqRate).replace(/,/g, '')) || tradeLots.bookRate || null
+    Number(String(tradeAcqRate).replace(/,/g, '')) || tradeFifoAcq || tradeLots.bookRate || null
   const tradeFxPnl = useMemo(() => {
     const amt  = Number(tradeAmt)
     const sell = Number(String(tradeSellRate).replace(/,/g, ''))
@@ -514,7 +520,7 @@ export default function FxPolicyTab({ company }: { company: Company }) {
         `법인: ${company}`,
         `통화: ${currency}`,
         `외화 금액: ${tradeAmt} ${currency}`,
-        acqRate  ? `취득 환율: ${fmtNumber(acqRate, 2)}원${tradeAcqRate === '' ? ' (FIFO 장부환율)' : ''}` : '',
+        acqRate  ? `취득 환율: ${fmtNumber(acqRate, 2)}원${tradeAcqRate === '' ? ' (이번 소진 로트 FIFO 가중평균)' : ''}` : '',
         `매도(예정) 환율: ${fmtNumber(sellRate, 2)}원`,
         pnl != null ? `예상 환차${pnl >= 0 ? '익' : '손'}: ${fmtKRW(Math.abs(pnl))}` : '',
         !tradeModal.discretionary ? `원화 환산 초과분: ${fmtKRW(tradeModal.excessKrw)}` : '',

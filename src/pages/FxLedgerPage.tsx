@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { parseAccountPriority } from '../lib/fxLots'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { usePageCompany } from '../hooks/usePageCompany'
@@ -67,6 +68,9 @@ export default function FxLedgerPage() {
   const policyParams = usePolicyParams(company)
   const valuationMethod: 'carryover' | 'revalue' =
     policyParams.getText('fx_transfer_valuation') === 'revalue' ? 'revalue' : 'carryover'
+  // FIFO 계좌유형 소진 우선순위(정책) — 미체결 지시의 취득환율 추정이 서버 소진 순서와 같도록
+  const fifoPriorityText = policyParams.getText('fx_fifo_account_priority')
+  const fifoAccountPriority = useMemo(() => parseAccountPriority(fifoPriorityText), [fifoPriorityText])
   // A패턴: 법인 단위 전체 통화 자동 로드 — 이행 대기 배너(원장 탭)·환차손익 요약(전체 실적
   // 포함)·과거 매각 CSV 이관 관리(로트 설정 탭)가 공유한다.
   const trades = useFxTradeHistory(company)
@@ -180,6 +184,7 @@ export default function FxLedgerPage() {
             발의할 수 있어야 한다(세션26차 11일차). 실행(승인·체결)은 아래 목록에서. */}
         <FxBandExceedPanel company={company} onProposed={refreshAll} />
         <FxOrdersTab company={company} currency={currency} onChanged={refreshAll}
+          lots={ledger.lots} accountPriority={fifoAccountPriority}
           pendingOrders={allPendingOrders} initialOrderId={initialOrderId} />
       </div>
     )}

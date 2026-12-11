@@ -156,6 +156,36 @@ export function parseAccountPriority(text: string | null | undefined): Record<st
 const rankOf = (priority: Record<string, number> | undefined, t: FxAccountType) =>
   priority?.[t] ?? 999
 
+/**
+ * 이번 매도로 **실제 소진될 로트**의 가중평균 장부환율 (2026-12-11).
+ *
+ * ⭐ 매각 지시의 취득환율(acq_rate)은 반드시 이 함수로 만든다. 보유 전체 평균(weightedBookRate)을
+ *   쓰면 정기예금처럼 이번에 팔지 않는 물량까지 섞여 1,450.7 같은 값이 지시마다 반복 저장되고,
+ *   예상 환차손익이 크게 부풀려진다(2026-12-11 리포트).
+ *
+ * skipAmount: 앞서 대기 중인 지시가 먼저 소진할 수량. 그만큼 건너뛴 **다음 구간**의 평균을 돌려준다
+ *   (미체결 지시가 여러 건이면 각자 다른 로트를 소진한다).
+ * 재고가 모자라 일부만 덮이면 덮인 부분의 평균이고, 한 푼도 못 덮으면 null.
+ */
+export function fifoAcqRate(
+  lots: FxLot[],
+  amount: number,
+  asOfDate = '9999-12-31',
+  accountPriority?: Record<string, number>,
+  skipAmount = 0,
+): { rate: number; covered: number; lots: number } | null {
+  if (!(amount > 0) || lots.length === 0) return null
+  const skip = Math.max(0, skipAmount)
+  const cost = (rows: FxLotConsumptionPreview[]) => rows.reduce((s, r) => s + r.amount * r.acqRate, 0)
+  const qty  = (rows: FxLotConsumptionPreview[]) => rows.reduce((s, r) => s + r.amount, 0)
+  const head = previewFifoConsumption(lots, skip, 0, asOfDate, accountPriority)
+  const all  = previewFifoConsumption(lots, skip + amount, 0, asOfDate, accountPriority)
+  const covered = qty(all) - qty(head)
+  if (covered <= 1e-8) return null
+  const lotCount = all.filter(r => !head.some(h => h.lotId === r.lotId && Math.abs(h.amount - r.amount) < 1e-8)).length
+  return { rate: (cost(all) - cost(head)) / covered, covered, lots: lotCount }
+}
+
 export function previewFifoConsumption(
   lots: FxLot[],
   requestedAmount: number,

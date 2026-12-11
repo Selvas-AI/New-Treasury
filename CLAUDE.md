@@ -84,6 +84,7 @@
 | 자금일보 외화 항목 계좌구분(2026-11-26) | `daily_report_items.fx_account_type` + RPC `p_account_type` 전달 · 미리보기 `lib/fxReportItemLedger.previewReportItemOutflow` | 출금 장부환율 수기 입력(원장 FIFO 로트가 정본), 계좌 미지정 신규 반영 |
 | **외화 매각 → 자금일보 입출금**(2026-11-30) | `lib/fxSaleLink`(보고대상일 체결 → 원화 입금+외화 출금 가상 행, 배포일 `FX_SALE_LINK_FROM` 이후만) · `useFxSaleFills` · 입금 계좌 `fx_trade_fills.krw_account` | 매각을 자금일보 항목으로 따로 입력(외화 다리가 원장에 이중 소진), 연동 행을 실제 항목으로 저장(체결 취소 시 잔존) |
 | 밴드 초과분 산출 | `lib/fxBandExceed.ts` | σ×Z 한도 모델을 실무 화면에 복제 |
+| **매각 지시 취득환율**(2026-12-11) | `lib/fxLots.fifoAcqRate`(이번 소진 로트 가중평균 · 대기 지시 수량 skip) — 리짐·한도초과·재량·수동 발의 전부 | 보유 전체 평균(`bookRate`)을 acq_rate 로 저장(정기예금이 섞여 1,450.7 고정·예상 손익 과대), 저장된 과거 acq_rate 수정 |
 | 매각 지시 payload | `buildThresholdOrderPayload` / `registerRegimeOrder` | 화면마다 propose 인자 직접 조립 |
 | **체결(집행)·취소** | **외화거래명세 › 외화매도이력 한 곳** | 다른 화면에 체결 모달 복제 |
 | FIFO 소진 | 서버 RPC(`complete_fx_trade_fill` 등) / 미리보기는 `previewFifoConsumption` | 클라이언트에서 잔액 직접 수정 |
