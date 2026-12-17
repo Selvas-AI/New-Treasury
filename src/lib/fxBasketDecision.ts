@@ -434,9 +434,15 @@ export function applyBandReset(d: BasketDecision, plan: BandResetPlan, obligatio
       order: `총 ${eokB(resetTotal)} 환전` +
         (obligationKRW > 0 ? ` — 상한 복귀 ${eokB(obligationKRW)} + 하한 복귀 ${eokB(plan.execKRW)}` : ' — 하한 복귀분'),
       reasons: [...v.reasons, plan.reason],
+      // ⚠ 기존 caveat(예: '리밸런싱 밴드 이내라 추가 매도 권고는 없지만…')는 이 결론과 모순되므로 버린다
       caveat: plan.cappedByLoss
         ? '분기 손실 한도 때문에 분할 매각이 축소됐습니다 — 한도 조정은 회의체 승인이 필요합니다.'
-        : v.caveat,
+        : (obligationKRW > 0
+            ? `상한 복귀 ${eokB(obligationKRW)}은 '정책 상한 초과' 카드(한도초과 지시), 하한 복귀 ${eokB(plan.execKRW)}은 '매각 지시 등록'(리짐 지시)으로 나눠 등록합니다. `
+            : '')
+          + (plan.discretionaryKRW - plan.execKRW > 1
+            ? `하한까지 남은 ${eokB(plan.discretionaryKRW - plan.execKRW)}은 환율이 유리해지면(또는 대기 기간 후 주간 분할로) 이어서 권고합니다.`
+            : ''),
       orderKRW: resetTotal,
       expectedRatioAfter: T > 0 ? Math.max(0, v.currentRatio - resetTotal / T) : null,
     }

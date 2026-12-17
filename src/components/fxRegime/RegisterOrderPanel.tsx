@@ -20,8 +20,10 @@ const dec = (code: string) => (code === 'JPY' ? 0 : 2)
  * ⚠ window.confirm 을 쓰지 않는다 — 크롬이 반복 대화상자를 차단하면 즉시 false 를
  *   반환해 "버튼을 눌러도 아무 일도 안 일어나는" 상태가 된다(세션24차 실사고).
  */
-export default function RegisterOrderPanel({ company, payloads, shortfalls, totalKRW, onRegister }: {
+export default function RegisterOrderPanel({ company, payloads, shortfalls, totalKRW, onRegister, note }: {
   company: string
+  /** 이 패널이 등록하는 금액이 조치 카드의 일부일 때 그 관계 설명 */
+  note?: string
   payloads: RegimeOrderPayload[]
   shortfalls: RegimeOrderShortfall[]
   totalKRW: number
@@ -57,6 +59,9 @@ export default function RegisterOrderPanel({ company, payloads, shortfalls, tota
         <span className="text-[11px] text-gray-500 dark:text-slate-400">
           조치 카드의 통화별 배분대로 통화마다 한 건씩 등록합니다 (기한: 등록일 +3영업일)
         </span>
+        {note && (
+          <p className="basis-full text-[11px] text-blue-700 dark:text-blue-300">ⓘ {note}</p>
+        )}
         {!confirming && !msg && payloads.length > 0 && (
           <button type="button" onClick={() => setConfirming(true)}
             className="ml-auto rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-700">

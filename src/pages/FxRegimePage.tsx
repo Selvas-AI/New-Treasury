@@ -766,6 +766,9 @@ export default function FxRegimePage() {
    *   상한 초과 카드와 **같은 안분 규칙**(보유 구성비)을 써서 한 화면에서 말이 맞게 한다.
    */
   const orderAllocation = basket.allocation
+  // 조치 카드 금액이 [상한 복귀(의무) + 하한 복귀(재량)] 로 정해졌는가 — 두 지시로 나눠 등록한다
+  const resetDrives = !!basket.bandReset && basket.bandReset.execKRW > 0 && verdict?.orderKRW != null
+    && Math.abs(verdict.orderKRW - (basket.bandReset.obligationKRW + basket.bandReset.execKRW)) < 1
 
   // 차트 자동 해석 — 지표값을 평이한 문장으로 변환 (fxChartNarrative)
   const narrative = useMemo(() => {
@@ -913,6 +916,7 @@ export default function FxRegimePage() {
         <VerdictCard
           verdict={verdict}
           asOf={leadSignal.asOf}
+          appliedRate={leadSignal.indicators.close}
           currency={currency}
           renderBold={renderBold}
           onOpenDetail={() => { setTab('decision'); setDetailsOpen(true) }}
@@ -947,6 +951,9 @@ export default function FxRegimePage() {
             shortfalls={regimeOrders.shortfalls}
             totalKRW={regimeOrders.totalKRW}
             onRegister={registerRegimeOrders}
+            note={resetDrives && (basket.bandReset?.obligationKRW ?? 0) > 0
+              ? `여기서 등록하는 것은 하한 복귀분(손실 없이 팔 수 있는 만큼)입니다. 상한 복귀분 ${fmtKRW(basket.bandReset!.obligationKRW)}은 아래 '정책 상한 초과' 카드에서 한도초과 지시로 따로 등록하세요 — 두 건의 합이 조치 카드 금액입니다.`
+              : resetDrives ? '하한 복귀분(손실 없이 팔 수 있는 만큼)입니다.' : undefined}
           />
         )
       )}
@@ -963,7 +970,13 @@ export default function FxRegimePage() {
         footer={
           <>
           {/* 두 카드의 관계를 명시한다 — 금액이 다른 이유를 사람이 추측하지 않게 한다 */}
-          {verdict?.orderKRW ? (
+          {verdict?.orderKRW && resetDrives ? (
+            <p className="mt-3 rounded bg-gray-50 px-2.5 py-2 text-[11px] leading-relaxed text-gray-600 dark:bg-slate-800/60 dark:text-slate-300">
+              위 표는 <b>상한({bandExceed.max ?? '—'}%)까지</b> 되돌리는 의무 금액({fmtKRW(bandExceed.excessKRW)})입니다.
+              맨 위 조치 카드 {fmtKRW(verdict.orderKRW)} = <b>이 금액 + 하한 복귀분 {fmtKRW(basket.bandReset?.execKRW ?? 0)}</b>(손실 없이 팔 수 있는 만큼)이며,
+              하한 복귀분은 위 <b>매각 지시 등록</b>에서 따로 등록합니다. <b>두 지시를 모두 등록해야</b> 조치 카드 금액이 됩니다.
+            </p>
+          ) : verdict?.orderKRW ? (
             <p className="mt-3 rounded bg-gray-50 px-2.5 py-2 text-[11px] leading-relaxed text-gray-600 dark:bg-slate-800/60 dark:text-slate-300">
               위 표는 <b>상한({bandExceed.max ?? '—'}%)까지만</b> 되돌리는 최소 금액
               ({fmtKRW(bandExceed.excessKRW)})이고, 맨 위 조치 카드는 <b>리짐 목표까지</b> 내리는 금액

@@ -15,10 +15,16 @@ import { useState, type ReactNode } from 'react'
 import type { Verdict } from '../../lib/fxVerdict'
 import type { FxAllocationRow } from '../../lib/fxBandExceed'
 import { fmtKRW } from '../../lib/format'
-import { useFx } from '../../hooks/useFx'
+import { officialRateTargetDate } from '../../hooks/useFx'
 
 export interface VerdictCardProps {
   verdict: Verdict
+  /**
+   * 판정·금액 계산에 **실제로 쓴** 환율(판정 시계열의 마지막 값, 원/1외화). 기준일은 asOf.
+   * ⚠ useFx() 의 현재 환율을 표시하면 안 된다 — 공식 고시를 못 받으면 둘이 갈라져
+   *   "적용 환율 1,353.95" 인데 지시는 1,335.7 로 계산되는 모순이 생겼다(2026-12-17).
+   */
+  appliedRate?: number
   asOf: string
   currency: string
   /** **강조** → <strong> 변환기 */
@@ -73,14 +79,15 @@ const TONE = {
 } as const
 
 export default function VerdictCard({
-  verdict, asOf, currency, renderBold, onOpenDetail, onOpenNarrative, allocation, currentCode, basis,
+  verdict, asOf, currency, renderBold, onOpenDetail, onOpenNarrative, allocation, currentCode, basis, appliedRate,
 }: VerdictCardProps) {
   const [showWhy, setShowWhy] = useState(false)
   const t = TONE[verdict.tone]
   // 적용 환율·고시일 — 금액이 바뀌었을 때 원인을 바로 알 수 있게(2026-12-16 실무 문의)
-  const fx = useFx()
+  // 판정 시계열은 서울외국환중개 매매기준율(ECOS 731Y001 + 당일 공식 고시)이다.
   const rateCode = basis?.code ?? currency
-  const rateVal = fx.rates.find(r => r.code === rateCode)?.rate ?? 0
+  const rateVal = appliedRate ?? 0
+  const behind = asOf < officialRateTargetDate()
 
   return (
     <div className={`rounded-2xl border-2 ${t.ring} ${t.bg} p-5 shadow-sm sm:p-6`}>
@@ -95,11 +102,11 @@ export default function VerdictCard({
             : currency}
         </span>
         {rateVal > 0 && (
-          <span className={`text-[11px] ${fx.source === 'official' && !fx.stale ? 'text-gray-500 dark:text-slate-400' : 'text-amber-700 dark:text-amber-300'}`}
-            title="판정 환율 — 서울외국환중개 매매기준율, 매일 09:00 당일 고시로 갱신(하루 동안 고정)">
+          <span className={`text-[11px] ${behind ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500 dark:text-slate-400'}`}
+            title={'판정·금액 계산에 쓴 환율 — 서울외국환중개 매매기준율. 매일 09:00 이후 당일 고시분으로 갱신(하루 동안 고정)'
+              + (behind ? '\n⚠ 오늘 적용할 고시분을 아직 받지 못해 직전 고시분으로 계산했습니다.' : '')}>
             · 적용 환율 {rateCode} {(rateCode === 'JPY' ? rateVal * 100 : rateVal).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원
-            {rateCode === 'JPY' ? '(100엔)' : ''}
-            {fx.source === 'official' ? ` (매매기준율 ${fx.rateDate ?? ''} 고시)` : ' (⚠ 비공식 참고 환율)'}
+            {rateCode === 'JPY' ? '(100엔)' : ''} (매매기준율 {asOf} 고시{behind ? ' · ⚠ 오늘 고시분 미반영' : ''})
           </span>
         )}
       </div>
