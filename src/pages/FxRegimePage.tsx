@@ -48,7 +48,7 @@ import PendingOrdersCard from '../components/fxRegime/PendingOrdersCard'
 import { fmtKRW, generateUUID } from '../lib/format'
 import { syncRegimeSnapshot, BASKET_SNAPSHOT_CURRENCY, type RegimeSnapshotHistoryEntry } from '../lib/fxRegimeSnapshot'
 import { useFxBasketDecision } from '../hooks/useFxBasketDecision'
-import { BAND_RESET_PARAM_KEYS } from '../lib/fxBandReset'
+import { BAND_RESET_PARAM_KEYS, readBandResetSnapshot } from '../lib/fxBandReset'
 import { buildRegimeOrderPayloads, type RegimeOrderPayload } from '../lib/fxRegimeOrder'
 import { restInsert } from '../lib/supabase'
 import RegimeHistoryCard from '../components/fxRegime/RegimeHistoryCard'
@@ -565,17 +565,30 @@ export default function FxRegimePage() {
   //   상한을 처음 넘은 날을 남겨야 '대기 N영업일 경과 → 분할 매각'을 셀 수 있다.
   //   ⚠ 스냅샷과 같은 조건 — live · 편집 권한 · 로드 완료(ready). 로딩 중 빈 데이터로 쓰면
   //     시작일이 지워졌다가 오늘로 다시 잡혀 대기 기간이 리셋된다(세션26차 since 사고).
-  const resetSinceWrittenRef = useRef<string>('')
+  //   대시보드 경보용으로 단계·오늘 집행액·판정일도 함께 남긴다(대시보드는 엔진을 돌리지 않는다).
+  const resetSnapWrittenRef = useRef<string>('')
   useEffect(() => {
     if (inputSource !== 'live' || !canEdit() || !basket.ready) return
     const plan = basket.bandReset
     if (!plan) return
-    const stored = params.getText(BAND_RESET_PARAM_KEYS.since)
-    if ((plan.nextSince ?? null) === (stored ?? null)) return
-    const stamp = `${company}|${plan.nextSince ?? 'null'}`
-    if (resetSinceWrittenRef.current === stamp) return
-    resetSinceWrittenRef.current = stamp
-    void params.set(BAND_RESET_PARAM_KEYS.since, null, plan.nextSince, user?.label ?? user?.code ?? 'system')
+    const by = user?.label ?? user?.code ?? 'system'
+    const today = todayStr()
+    const execKRW = Math.round(plan.execKRW)
+    const prev = readBandResetSnapshot(params)
+    const sinceChanged = (plan.nextSince ?? null) !== (prev.since ?? null)
+    const snapChanged = plan.phase !== prev.phase || execKRW !== Math.round(prev.execKRW) || prev.asOf !== today
+    if (!sinceChanged && !snapChanged) return
+    const stamp = `${company}|${plan.nextSince ?? 'null'}|${plan.phase}|${execKRW}|${today}`
+    if (resetSnapWrittenRef.current === stamp) return
+    resetSnapWrittenRef.current = stamp
+    const writes: Promise<unknown>[] = []
+    if (sinceChanged) writes.push(params.set(BAND_RESET_PARAM_KEYS.since, null, plan.nextSince, by))
+    if (snapChanged) writes.push(
+      params.set(BAND_RESET_PARAM_KEYS.phase, null, plan.phase, by),
+      params.set(BAND_RESET_PARAM_KEYS.execKRW, execKRW, null, by),
+      params.set(BAND_RESET_PARAM_KEYS.asOf, null, today, by),
+    )
+    void Promise.all(writes)
   }, [inputSource, basket.ready, basket.bandReset, company, params, canEdit, user])
 
   // ── 수집 상태 ──────────────────────────────────────────────────────

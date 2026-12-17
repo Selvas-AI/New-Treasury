@@ -10,6 +10,7 @@ import { usePolicyDecisionsByCompany } from '../hooks/usePolicyDecisions'
 import { useFxTradeHistory } from '../hooks/useFxTradeHistory'
 import { checkDecisionRule, checkFx } from '../lib/policyChecks'
 import { readBasketSnapshot, pendingDays, SNAPSHOT_STALE_BIZDAYS } from '../lib/fxRegimeSnapshot'
+import { readBandResetSnapshot, bizDaysAfter, BAND_RESET_PHASE_LABEL } from '../lib/fxBandReset'
 import { orderTypeLabel } from '../lib/fxOrderType'
 import { bizDaysBetween, todayStr } from '../lib/bizDay'
 import { makeIssueKey } from '../hooks/useIssues'
@@ -180,9 +181,53 @@ export default function DashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [policyData, policyParams, company, db.issues])
 
+  // ── 밴드 하한 복귀 권고 (2026-12-17, lib/fxBandReset) ─────────────
+  // 상한을 넘은 뒤 하한까지 내리는 재량 매각. 리짐 권고와 같은 원칙으로 엔진을 돌리지 않고
+  // 실무 화면(/fx-regime)이 남긴 스냅샷만 읽는다.
+  // ⚠ 진행 중인 매각 지시(발의·승인·부분체결)가 있으면 띄우지 않는다 — 그 지시는 매각 지시
+  //   기한 경보(fx_sell)가 추적한다. 지시 등록 후에도 체결 전까진 비중이 안 내려가므로,
+  //   여기서 계속 띄우면 이미 조치한 일을 다시 하라고 말하게 된다.
+  const resetIssues = useMemo<IssueItem[]>(() => {
+    const snap = readBandResetSnapshot(policyParams)
+    if (!snap.since || snap.phase === 'off') return []
+    const pending = sellOrders.data.some(o => o.direction === 'sell'
+      && (o.status === '발의' || o.status === '승인' || o.status === '부분체결'))
+    if (pending) return []
+    const today = todayStr()
+    const key = makeIssueKey('fx_reset', company ?? '')
+    const thread = db.issues.threadOf(key)
+    const lastStatus = thread[thread.length - 1]?.status ?? 'open'
+    if (lastStatus === 'done') return []
+    const actionable = (snap.phase === 'favorable' || snap.phase === 'mechanical') && snap.execKRW > 0
+    const age = snap.asOf ? bizDaysAfter(snap.asOf, today) : null
+    if (age == null || age > SNAPSHOT_STALE_BIZDAYS) {
+      if (!actionable) return []
+      return [{
+        key,
+        title: `하한 복귀 판정 갱신 필요 — 마지막 판정 ${snap.asOf ?? '—'}`,
+        desc: `${SNAPSHOT_STALE_BIZDAYS}영업일이 넘은 판정입니다. FX 리짐 전략 화면을 열면 갱신됩니다.`,
+        status: lastStatus,
+        commentCount: thread.length,
+      }]
+    }
+    if (!actionable) return []
+    const days = bizDaysAfter(snap.since, today)
+    // 리짐 권고와 같은 유예 — 상한을 처음 넘은 당일은 상한 초과 경보(fx_band)로 충분하다
+    if (days < 1) return []
+    return [{
+      key,
+      title: `밴드 하한 복귀 권고 ${days}영업일차 — ${BAND_RESET_PHASE_LABEL[snap.phase]}`,
+      desc: `오늘 매각 권고 ${fmtKRW(snap.execKRW)} (통화별 배분·지시 등록은 FX 리짐 전략) · `
+        + `상한 초과 ${snap.since} 시작 · 판정일 ${snap.asOf}`,
+      status: lastStatus,
+      commentCount: thread.length,
+    }]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [policyParams.data, sellOrders.data, company, db.issues])
+
   const allIssues = useMemo(
-    () => [...db.detectedIssues, ...policyIssues, ...regimeIssues, ...bandExceedIssues, ...sellOrderIssues],
-    [db.detectedIssues, policyIssues, regimeIssues, bandExceedIssues, sellOrderIssues])
+    () => [...db.detectedIssues, ...policyIssues, ...regimeIssues, ...bandExceedIssues, ...resetIssues, ...sellOrderIssues],
+    [db.detectedIssues, policyIssues, regimeIssues, bandExceedIssues, resetIssues, sellOrderIssues])
 
   const [hoverKey, setHoverKey] = useState<string | null>(null)
   const [fixedKey, setFixedKey] = useState<string | null>(null)

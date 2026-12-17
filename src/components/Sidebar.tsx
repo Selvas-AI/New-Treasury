@@ -27,6 +27,22 @@ export default function Sidebar({ collapsed, onCollapse, onNavClick }: Props) {
     ? ASSIGNABLE_SLUGS.filter(sl => !companyMenus.includes(sl)).length : 0
   const { openCount } = useIssueCount()
   const fx = useFx()
+  // 하단 환율 툴팁 — 어느 기관·어느 날 고시분인지 숨기지 않는다(판정·환산이 모두 이 값을 쓴다)
+  const fxTooltip = (() => {
+    const fetched = fx.ratesAt
+      ? new Date(fx.ratesAt).toLocaleString('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+      : null
+    if (!fx.rates.length) return '환율 미조회 — 클릭해 다시 조회하세요'
+    if (fx.source === 'reference') {
+      return '⚠ 서울외국환중개 공식 환율을 조회하지 못해 참고 환율(비공식)을 표시 중입니다.\n'
+        + '판정·환산 금액이 공식 고시와 다를 수 있습니다.' + (fetched ? `\n조회 ${fetched}` : '')
+    }
+    return `서울외국환중개 ${fx.rateDate ?? '—'} 고시 매매기준율\n`
+      + '매일 09:00 이후 당일 고시분으로 갱신(09:00 전에는 전 영업일 고시분) · 하루 동안 고정\n'
+      + 'FX 리짐 판정·외화 환산에 이 환율을 씁니다.'
+      + (fx.stale ? '\n⚠ 오늘 적용할 고시분을 아직 받지 못해 직전 고시분을 쓰는 중입니다.' : '')
+      + (fetched ? `\n조회 ${fetched}` : '')
+  })()
   const location = useLocation()
   const [fxPopupOpen, setFxPopupOpen] = useState(false)
   const fxRef = useRef<HTMLDivElement>(null)
@@ -244,9 +260,9 @@ export default function Sidebar({ collapsed, onCollapse, onNavClick }: Props) {
       {/* ── 하단: 판정 환율(서울외국환중개 매매기준율) ── */}
       <div className="border-t border-gray-700 shrink-0" ref={fxRef}>
         {!collapsed ? (
-          <div className="px-3 py-3">
+          <div className="px-3 py-3 cursor-help" title={fxTooltip}>
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs text-gray-500 tracking-wider" title="서울외국환중개 매매기준율 — 매일 09:00 당일 고시로 갱신">
+              <span className="text-xs text-gray-500 tracking-wider">
                 매매기준율{fx.rateDate ? ` · ${fx.rateDate.slice(5)} 고시` : ''}{fx.source === 'reference' ? ' (참고)' : ''}
               </span>
               {fx.loading ? (
@@ -315,7 +331,7 @@ export default function Sidebar({ collapsed, onCollapse, onNavClick }: Props) {
                 if (!fx.rates.length && !fx.loading) void fx.fetchRates()
               }}
               className="text-gray-500 hover:text-gray-300 text-base transition-colors p-1 rounded hover:bg-gray-700"
-              title="매매기준율"
+              title={fxTooltip}
             >
               💱
             </button>

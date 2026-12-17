@@ -48,7 +48,40 @@ export const BAND_RESET_PARAM_KEYS = {
   stepPct: 'fx_reset_step_pct',
   /** 리셋 시작일(상한을 처음 넘은 날) — param_text */
   since: 'fx_band_reset_since',
+  /** 대시보드 경보용 스냅샷 — 실무 화면이 판정할 때 남긴다(param_text / param_value) */
+  phase: 'fx_band_reset_phase',
+  execKRW: 'fx_band_reset_exec_krw',
+  asOf: 'fx_band_reset_asof',
 } as const
+
+export interface BandResetSnapshot {
+  since: string | null
+  phase: BandResetPhase
+  execKRW: number
+  asOf: string | null
+}
+
+/** 대시보드·자금일보가 읽는 리셋 스냅샷 — 엔진을 돌리지 않는다 */
+export function readBandResetSnapshot(params: {
+  get: (k: string) => number | null
+  getText: (k: string) => string | null
+}): BandResetSnapshot {
+  const phase = params.getText(BAND_RESET_PARAM_KEYS.phase) as BandResetPhase | null
+  return {
+    since: params.getText(BAND_RESET_PARAM_KEYS.since),
+    phase: phase ?? 'off',
+    execKRW: Math.max(0, params.get(BAND_RESET_PARAM_KEYS.execKRW) ?? 0),
+    asOf: params.getText(BAND_RESET_PARAM_KEYS.asOf),
+  }
+}
+
+export const BAND_RESET_PHASE_LABEL: Record<BandResetPhase, string> = {
+  off: '해당 없음',
+  favorable: '손실 없는 매각 가능',
+  waiting: '유리한 환율 대기',
+  mechanical: '주간 분할 매각 차례',
+  mechanical_done: '이번 주 분할 매각 완료',
+}
 
 export const BAND_RESET_DEFAULTS = { waitDays: 20, stepPct: 1 } as const
 
