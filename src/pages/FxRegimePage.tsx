@@ -744,6 +744,10 @@ export default function FxRegimePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leadSignal, basket.regimeAllocation, basket.lotsInfo, leadCode, company])
 
+  // 확인 단계에서 수량을 줄이면 그 수량 기준 FIFO 장부환율로 다시 계산한다(등록 패널)
+  const regimeAcqRateFor = useCallback((code: string, amountFx: number) =>
+    basket.lotsInfo[code]?.acqRateFor?.(amountFx) ?? null, [basket.lotsInfo])
+
   const registerRegimeOrders = useCallback(async (payloads: RegimeOrderPayload[]) => {
     let done = 0
     for (const p of payloads) {
@@ -954,8 +958,8 @@ export default function FxRegimePage() {
             company={company}
             payloads={regimeOrders.payloads}
             shortfalls={regimeOrders.shortfalls}
-            totalKRW={regimeOrders.totalKRW}
             onRegister={registerRegimeOrders}
+            acqRateFor={regimeAcqRateFor}
             note={resetDrives && (basket.bandReset?.obligationKRW ?? 0) > 0
               ? `여기서 등록하는 것은 하한 복귀분(손실 없이 팔 수 있는 만큼)입니다. 상한 복귀분 ${fmtKRW(basket.bandReset!.obligationKRW)}은 아래 '정책 상한 초과' 카드에서 한도초과 지시로 따로 등록하세요 — 두 건의 합이 조치 카드 금액입니다.`
               : resetDrives ? '하한 복귀분(손실 없이 팔 수 있는 만큼)입니다.' : undefined}

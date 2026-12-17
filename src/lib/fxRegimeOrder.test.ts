@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildRegimeOrderPayloads } from './fxRegimeOrder'
+import { buildRegimeOrderPayloads, resizeRegimeOrderPayload } from './fxRegimeOrder'
 import { allocateAcrossBasket } from './fxBandExceed'
 import { addBizDays } from './bizDay'
 
@@ -63,5 +63,31 @@ describe('buildRegimeOrderPayloads — 바구니 권고를 배분표대로 통�
       expect(p.due_date).toBe(addBizDays('2026-11-25', 3))
       expect(p.memo).toContain('[basket:abcd1234]')
     }
+  })
+})
+
+describe('resizeRegimeOrderPayload — 확인 단계 수량 조정 (2026-12-17)', () => {
+  const base = () => build(3_000_000_000).payloads.find(p => p.currency === 'USD')!
+
+  it('줄인 수량으로 원화·손익을 다시 계산하고, 장부환율은 조정 수량 기준 FIFO 로 구한다', () => {
+    const p = base()
+    const r = resizeRegimeOrderPayload(p, 1_000_000, () => 1_330)!
+    expect(r.amount_fx).toBe(1_000_000)
+    expect(r.acq_rate).toBe(1_330)
+    expect(r.amount_krw).toBe(Math.round(p.trade_rate * 1_000_000))
+    expect(r.fx_pnl).toBe(Math.round((p.trade_rate - 1_330) * 1_000_000))
+    expect(r.memo).toContain('수량 조정')
+  })
+
+  it('권고보다 늘리거나 0 이하·숫자 아님은 거부한다', () => {
+    const p = base()
+    expect(resizeRegimeOrderPayload(p, p.amount_fx + 1)).toBeNull()
+    expect(resizeRegimeOrderPayload(p, 0)).toBeNull()
+    expect(resizeRegimeOrderPayload(p, NaN)).toBeNull()
+  })
+
+  it('권고 수량 그대로면 원본을 돌려준다(메모 오염 없음)', () => {
+    const p = base()
+    expect(resizeRegimeOrderPayload(p, p.amount_fx)).toBe(p)
   })
 })

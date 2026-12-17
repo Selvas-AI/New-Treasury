@@ -116,3 +116,35 @@ export function buildRegimeOrderPayloads(input: {
   }
   return { payloads, shortfalls, totalKRW: payloads.reduce((t, p) => t + p.amount_krw, 0) }
 }
+
+/**
+ * 확인 단계에서 담당자가 수량을 조정한 지시 (2026-12-17).
+ *
+ * 권고는 권고일 뿐 실제 집행 단위는 다르다(예: 1,028,229.96 → 1,000,000 으로 맞춤).
+ * ⚠ **줄이는 것만** 허용한다 — 권고 수량은 '손실 없이 팔 수 있는 로트'·분기 손실 한도·
+ *   환전 가능 재고로 이미 상한이 잡힌 값이라, 늘리면 그 제약을 우회한다.
+ *   더 많이 팔아야 하면 외화거래명세 › 매각 지시 등록(직접 입력, FIFO 미리보기)으로 한다.
+ * ⚠ 장부환율은 **조정 수량 기준 FIFO** 로 다시 구한다 — 수량이 줄면 앞쪽 로트만 소진되어
+ *   가중평균 장부환율이 달라진다. 권고 수량의 장부환율을 그대로 쓰면 예상 손익이 틀어진다.
+ * 반환 null = 등록 불가(0 이하 · 권고 초과 · 숫자 아님).
+ */
+export function resizeRegimeOrderPayload(
+  p: RegimeOrderPayload,
+  amountFx: number,
+  acqRateFor?: (amountFx: number) => number | null,
+): RegimeOrderPayload | null {
+  if (!isFinite(amountFx)) return null
+  const amount = floorFx(amountFx, p.currency)
+  if (amount <= 0 || amount > p.amount_fx + 1e-9) return null
+  if (Math.abs(amount - p.amount_fx) < 1e-9) return p
+  const fifo = acqRateFor?.(amount) ?? null
+  const book = fifo != null && fifo > 0 ? fifo : p.acq_rate
+  return {
+    ...p,
+    amount_fx: amount,
+    acq_rate: book,
+    fx_pnl: book != null ? Math.round((p.trade_rate - book) * amount) : null,
+    amount_krw: Math.round(p.trade_rate * amount),
+    memo: `${p.memo} · 수량 조정 ${p.amount_fx} → ${amount} (권고 대비 축소)`,
+  }
+}

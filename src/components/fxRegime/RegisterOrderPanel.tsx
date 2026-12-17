@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { fmtKRW, fmtNumber } from '../../lib/format'
-import type { RegimeOrderPayload, RegimeOrderShortfall } from '../../lib/fxRegimeOrder'
+import { resizeRegimeOrderPayload, type RegimeOrderPayload, type RegimeOrderShortfall } from '../../lib/fxRegimeOrder'
 
 const CARD = 'rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900'
 const signed = (v: number) => `${v >= 0 ? '+' : '−'}${fmtKRW(Math.abs(v))}`
@@ -20,13 +20,14 @@ const dec = (code: string) => (code === 'JPY' ? 0 : 2)
  * ⚠ window.confirm 을 쓰지 않는다 — 크롬이 반복 대화상자를 차단하면 즉시 false 를
  *   반환해 "버튼을 눌러도 아무 일도 안 일어나는" 상태가 된다(세션24차 실사고).
  */
-export default function RegisterOrderPanel({ company, payloads, shortfalls, totalKRW, onRegister, note }: {
+export default function RegisterOrderPanel({ company, payloads, shortfalls, onRegister, note, acqRateFor }: {
   company: string
+  /** 조정 수량으로 소진될 로트의 가중평균 장부환율(FIFO) — 수량을 줄이면 장부환율이 달라진다 */
+  acqRateFor?: (code: string, amountFx: number) => number | null
   /** 이 패널이 등록하는 금액이 조치 카드의 일부일 때 그 관계 설명 */
   note?: string
   payloads: RegimeOrderPayload[]
   shortfalls: RegimeOrderShortfall[]
-  totalKRW: number
   /** 순서대로 등록한다. 실패하면 이미 등록된 건수와 오류를 돌려준다 */
   onRegister: (payloads: RegimeOrderPayload[]) => Promise<{ done: number; error: string | null }>
 }) {
@@ -34,12 +35,27 @@ export default function RegisterOrderPanel({ company, payloads, shortfalls, tota
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
-  const pnl = payloads.every(p => p.fx_pnl != null)
-    ? payloads.reduce((t, p) => t + (p.fx_pnl ?? 0), 0) : null
+  // 확인 단계의 수량 입력(통화별 문자열). 비어 있으면 권고 수량 그대로.
+  const [qty, setQty] = useState<Record<string, string>>({})
+
+  // 권고는 권고일 뿐 — 실제 집행 단위에 맞춰 **줄여서** 등록할 수 있다(2026-12-17).
+  const edited = useMemo(() => payloads.map(p => {
+    const raw = qty[p.currency]
+    if (raw == null || raw.trim() === '') return p
+    const n = Number(raw.replace(/,/g, ''))
+    return resizeRegimeOrderPayload(p, n, acqRateFor ? (a => acqRateFor(p.currency, a)) : undefined)
+  }), [payloads, qty, acqRateFor])
+  const invalid = edited.some(p => p == null)
+  const final = edited.filter((p): p is RegimeOrderPayload => p != null)
+  const adjusted = final.some((p, i) => p !== payloads[i])
+  const total = final.reduce((t, p) => t + p.amount_krw, 0)
+  const pnl = final.every(p => p.fx_pnl != null)
+    ? final.reduce((t, p) => t + (p.fx_pnl ?? 0), 0) : null
 
   async function run() {
+    if (invalid) return
     setBusy(true)
-    const r = await onRegister(payloads)
+    const r = await onRegister(final)
     setBusy(false)
     setConfirming(false)
     setMsg(r.error
@@ -63,7 +79,7 @@ export default function RegisterOrderPanel({ company, payloads, shortfalls, tota
           <p className="basis-full text-[11px] text-blue-700 dark:text-blue-300">ⓘ {note}</p>
         )}
         {!confirming && !msg && payloads.length > 0 && (
-          <button type="button" onClick={() => setConfirming(true)}
+          <button type="button" onClick={() => { setQty({}); setConfirming(true) }}
             className="ml-auto rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-700">
             이 권고로 매각 지시 등록 ({payloads.length}건)
           </button>
@@ -96,19 +112,37 @@ export default function RegisterOrderPanel({ company, payloads, shortfalls, tota
                 </tr>
               </thead>
               <tbody>
-                {payloads.map(p => (
+                {payloads.map((orig, i) => {
+                  const p = edited[i] ?? orig
+                  const bad = edited[i] == null
+                  return (
                   <tr key={p.currency} className="border-t border-orange-200/60 dark:border-orange-800/60">
                     <td className="py-1 font-semibold">{p.currency}</td>
-                    <td className="py-1 text-right">{fmtNumber(p.amount_fx, dec(p.currency))}</td>
+                    <td className="py-1 text-right">
+                      <input
+                        inputMode="decimal"
+                        value={qty[p.currency] ?? fmtNumber(orig.amount_fx, dec(p.currency))}
+                        onChange={e => setQty(q => ({ ...q, [p.currency]: e.target.value }))}
+                        disabled={busy}
+                        className={`w-32 rounded border px-1.5 py-0.5 text-right tabular-nums dark:bg-slate-900 ${
+                          bad ? 'border-red-400 text-red-600' : 'border-orange-300 dark:border-orange-700'}`}
+                      />
+                      {(edited[i] !== orig || bad) && (
+                        <div className={`text-[10px] ${bad ? 'text-red-600' : 'text-orange-600 dark:text-orange-400'}`}>
+                          {bad ? `0 초과 ~ 권고 ${fmtNumber(orig.amount_fx, dec(p.currency))} 이하` : `권고 ${fmtNumber(orig.amount_fx, dec(p.currency))}`}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-1 text-right">{fmtNumber(p.trade_rate, p.trade_rate < 100 ? 3 : 2)}</td>
                     <td className="py-1 text-right">{p.acq_rate != null ? fmtNumber(p.acq_rate, p.acq_rate < 100 ? 3 : 2) : '—'}</td>
                     <td className="py-1 text-right">{fmtKRW(p.amount_krw)}</td>
                     <td className="py-1 text-right">{p.fx_pnl != null ? signed(p.fx_pnl) : '—'}</td>
                   </tr>
-                ))}
+                  )
+                })}
                 <tr className="border-t border-orange-300 font-semibold dark:border-orange-700">
                   <td className="py-1">합계</td><td /><td /><td />
-                  <td className="py-1 text-right">{fmtKRW(totalKRW)}</td>
+                  <td className="py-1 text-right">{fmtKRW(total)}</td>
                   <td className="py-1 text-right">{pnl != null ? signed(pnl) : '—'}</td>
                 </tr>
               </tbody>
@@ -117,14 +151,19 @@ export default function RegisterOrderPanel({ company, payloads, shortfalls, tota
           <p className="mt-2 text-[11px] text-orange-700 dark:text-orange-300">
             구분: 리짐 권고 매각 · 이행 기한: 등록일 +3영업일 (환율과 무관하게 실행) · 분기 손실 한도 내 금액입니다.
           </p>
+          <p className="mt-1 text-[11px] text-orange-700 dark:text-orange-300">
+            수량은 실제 집행 단위에 맞춰 <b>줄일 수 있습니다</b>(장부환율·예상 손익은 조정 수량 기준으로 다시 계산).
+            권고보다 늘리려면 손실 없는 로트·분기 손실 한도를 벗어날 수 있어, 외화거래명세 › 매각 지시 등록에서 직접 등록하세요.
+            {adjusted && ' 줄인 차액은 이 지시가 끝난 뒤 다음 판정에서 다시 권고될 수 있습니다.'}
+          </p>
           <div className="mt-2 flex gap-2">
             <button type="button" onClick={() => setConfirming(false)} disabled={busy}
               className="rounded border border-orange-300 px-3 py-1.5 font-medium text-orange-700 dark:border-orange-700 dark:text-orange-300">
               취소
             </button>
-            <button type="button" onClick={() => void run()} disabled={busy}
+            <button type="button" onClick={() => void run()} disabled={busy || invalid}
               className="rounded bg-orange-600 px-3 py-1.5 font-semibold text-white hover:bg-orange-700 disabled:opacity-50">
-              {busy ? '등록 중…' : `매각 지시 ${payloads.length}건 등록`}
+              {busy ? '등록 중…' : `매각 지시 ${final.length}건 등록${adjusted ? ' (수량 조정)' : ''}`}
             </button>
           </div>
         </div>
