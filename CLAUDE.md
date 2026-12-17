@@ -1521,8 +1521,10 @@ baf8ef9 fix: 투자 집행 연동 저장 실패 수정 + 자산 구분(운용/�
   이후 체결·유출·대체 RPC 를 고칠 때는 **이 파일이 최신 기준**이다.
 - **`docs/db/fx_year_end_revaluation.sql`** ⭐⭐ — 연말 결산 재평가(2026-12-17). `fx_lot_revaluations` 테이블 +
   `fx_lots.revaluation_id`/`interest_start_date` + CHECK 에 `revaluation` + RPC `revalue_fx_lots_year_end`/`reverse_fx_revaluation`.
-  **실행 필요**. 미실행이어도 분기 환산 조회는 동작하고 12월 확정 버튼만 안내 메시지를 낸다.
-  ⚠ `Code.gs` 재배포도 필요(`?type=fxofficial` 신규 — 미배포 시 판정 환율이 참고 환율로 폴백).
+  **실행 완료**(2026-12-17 사용자 확인). `Code.gs` 재배포도 완료 — 운영 GAS `?type=fxofficial` 응답 확인(12-17 USD 1,350.80).
+  ⚠ GAS 는 **기존 배포를 '새 버전'으로 수정**해야 운영 주소에 반영된다 — '새 배포'는 다른 주소가 생겨
+    운영 사이트가 계속 옛 코드를 부른다(2026-12-17 실제로 한 번 겪음).
+  ⚠ 연말 확정은 결산일 이후 날짜의 처분이 없을 때만 된다 — 12/31 거래를 다 기록한 뒤, 새해 첫 처분 전에 실행.
 - **`docs/db/fx_term_deposit_verify.sql`** — 정기예금 연동 적용 상태 검증(읽기 전용, 12항목).
   마이그레이션이 아니라 **점검 도구**다. 2026-09-15 실행 결과 12/12 OK.
 - **`docs/db/fx_lot_transfer.sql`** ⭐⭐ — 계좌 간 대체 (세션26차 12일차). `fx_lot_transfers` 테이블 +
