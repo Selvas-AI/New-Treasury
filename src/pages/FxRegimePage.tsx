@@ -16,6 +16,7 @@
  *
  * 판정 경로는 useFxRegime 훅 하나로 정책 화면과 공유한다 — 화면별로 다시 계산하지 말 것.
  */
+import { FxLiveTicker } from '../components/fxRegime/FxLiveTicker'
 import BasketTargetsTable from '../components/fxRegime/BasketTargetsTable'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -889,14 +890,15 @@ export default function FxRegimePage() {
   return (
     <div className="space-y-4 p-4">
       {/* 헤더 */}
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-bold text-gray-900 dark:text-slate-100">FX 리짐 전략</h1>
+      <div className="flex flex-wrap items-start gap-3">
+        <h1 className="pt-1 text-lg font-bold text-gray-900 dark:text-slate-100">FX 리짐 전략</h1>
         {inputSource === 'simulation' && (
-          <span className="rounded bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white">
+          <span className="mt-1.5 rounded bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white">
             🧪 시뮬레이션 — 실제 권고 아님
           </span>
         )}
-        <div className="ml-auto flex gap-1">
+        <div className="ml-auto flex flex-col items-end gap-1">
+        <div className="flex gap-1">
           {CURRENCIES.map(c => (
             <button
               key={c}
@@ -908,6 +910,9 @@ export default function FxRegimePage() {
               }`}
             >{c}</button>
           ))}
+        </div>
+        {/* 실시간 환율 띠 — 표시 전용. 판정·금액은 09:00 매매기준율(useFx) */}
+        <FxLiveTicker selected={currency} />
         </div>
       </div>
 

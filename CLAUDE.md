@@ -87,6 +87,7 @@
 | **매각 지시 취득환율**(2026-12-11) | `lib/fxLots.fifoAcqRate`(이번 소진 로트 가중평균 · 대기 지시 수량 skip) — 리짐·한도초과·재량·수동 발의 전부 | 보유 전체 평균(`bookRate`)을 acq_rate 로 저장(정기예금이 섞여 1,450.7 고정·예상 손익 과대), 저장된 과거 acq_rate 수정 |
 | **매각 출금 계좌 · 계좌별 FIFO**(2026-12-17) | `lib/fxLots.DEFAULT_SALE_ACCOUNT`(보통예금) + `saleFifoAcqRate`(보통예금 안 FIFO, 재고 0이면 전체 폴백) · 체결 모달 기본 출금 계좌 동일 | 계좌 구분 없는 전체 FIFO로 지시 acq_rate 추정(MMDA 고원가 로트가 섞임) |
 | **판정·환산 환율**(2026-12-17) | `useFx` = 서울외국환중개 매매기준율(GAS `?type=fxofficial`, 09:00 전 전영업일·이후 당일, 하루 고정) · `officialRateTargetDate` | open.er-api 참고 환율을 판정에 사용(공식 조회 전면 실패 시에만 폴백·경고 표시) |
+| **실시간 환율 표시**(2026-12-17) | `useFxLive` → GAS `?type=fxlive`(하나은행 고시회차·네이버, 서버 60초 캐시·탭 숨김 시 폴링 중지) · `FxLiveTicker`(리짐 헤더 통화 탭 아래 띠) — **표시 전용** | 실시간 값을 판정·권고 금액·매각 지시 환율에 사용(장중 값이라 같은 날 판정이 흔들림) |
 | **분기 환산 · 연말 재평가**(2026-12-17) | 분기(3·6·9월) = `lib/fxTranslation` 조회 전용(다음 분기 환입) · 12월 = RPC `revalue_fx_lots_year_end`(동일 계좌 재평가 로트, `txn_type='revaluation'`) · `FxTranslationCard` | 분기 환산을 원장에 반영, 로트 acq_rate 직접 수정 |
 | **밴드 하한 복귀(리셋)**(2026-12-17) | `lib/fxBandReset.planBandReset` → `fxBasketDecision.applyBandReset` · 시작일 `fx_band_reset_since`(실무 화면 live·ready 일 때만 저장) · 파라미터 `fx_reset_wait_bizdays`(20)/`fx_reset_step_pct`(1) — ② 정책 기준 | 상한까지만 복귀("쫀쫀바리"), 재량분을 한도초과 지시에 합쳐 등록(의무=threshold, 하한 복귀분=regime 으로 분리) |
 | 매각 지시 payload | `buildThresholdOrderPayload` / `registerRegimeOrder` | 화면마다 propose 인자 직접 조립 |

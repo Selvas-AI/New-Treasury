@@ -50,6 +50,7 @@ function doGet(e) {
     }
     // ── 공식 판정 환율: ?type=fxofficial&date=YYYY-MM-DD (서울외국환중개 매매기준율) ──
     if (type === 'fxofficial') return fetchOfficialFx_(e);
+    if (type === 'fxlive') return fetchLiveFx_(e);
     // ── 참고 환율(비공식, 일 1회 갱신 해외 API) — 공식 환율 조회 실패 시 폴백 전용 ──
     if (type === 'fx') return fetchReferenceFx_(e);
 
@@ -418,6 +419,68 @@ function fetchSmbsRates_(dateStr) {
 
 function testOfficialFx() {
   Logger.log(fetchOfficialFx_({ parameter: { date: '2026-09-17' } }).getContent()); // USD 1,368.30 기대
+}
+
+
+// ══════════════════════════════════════════════════════════════════════
+//  실시간 환율 (표시 전용 — 판정·금액에는 쓰지 않는다)
+//  · 하나은행 고시회차(네이버 금융 경유). 장중 수시로 바뀐다.
+//  · 판정 환율은 fxofficial(서울외국환중개 09:00 매매기준율) 하나뿐이다.
+//  · UrlFetch 할당량 보호: 60초 캐시 — 접속자 수와 무관하게 분당 최대 1회(5건 묶음)
+//  · JPY 는 네이버 고시 그대로 원/100엔(per100=true) — 화면에서 "100엔" 으로 표시
+// ══════════════════════════════════════════════════════════════════════
+function fetchLiveFx_(e) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const hit = cache.get('fxlive');
+    if (hit) return createResponse(JSON.parse(hit));
+
+    const codes = ['USD', 'EUR', 'JPY', 'GBP', 'CNY'];
+    const reqs = codes.map(function (c) {
+      return {
+        url: 'https://api.stock.naver.com/marketindex/exchange/FX_' + c + 'KRW',
+        method: 'get', muteHttpExceptions: true,
+        headers: { 'User-Agent': 'Mozilla/5.0' }
+      };
+    });
+    const resps = UrlFetchApp.fetchAll(reqs);
+    const num = function (v) {
+      const n = parseFloat(String(v == null ? '' : v).replace(/,/g, ''));
+      return isFinite(n) ? n : null;
+    };
+    const rates = [];
+    let tradedAt = null;
+    resps.forEach(function (r, i) {
+      if (r.getResponseCode() !== 200) return;
+      let j;
+      try { j = JSON.parse(r.getContentText()); } catch (err) { return; }
+      const x = (j && j.exchangeInfo) || j || {};
+      const price = num(x.closePrice);
+      if (!price) return;
+      const chg = num(x.fluctuations) || 0;
+      const code = x.fluctuationsType && x.fluctuationsType.code;
+      // 2=상승 5=하락 3=보합 (네이버 규약) — 부호가 없는 값이 와도 방향을 맞춘다
+      const dir = code === '2' ? 1 : code === '5' ? -1 : (chg > 0 ? 1 : chg < 0 ? -1 : 0);
+      rates.push({
+        code: codes[i],
+        price: price,
+        change: Math.abs(chg) * dir,
+        changeRate: Math.abs(num(x.fluctuationsRatio) || 0) * dir,
+        per100: codes[i] === 'JPY'
+      });
+      if (!tradedAt && x.localTradedAt) tradedAt = String(x.localTradedAt);
+    });
+    if (!rates.length) return createResponse({ success: false, error: '실시간 환율 조회 실패' });
+    const out = { success: true, rates: rates, tradedAt: tradedAt, source: '하나은행 고시회차(네이버)' };
+    cache.put('fxlive', JSON.stringify(out), 60);
+    return createResponse(out);
+  } catch (err) {
+    return createResponse({ success: false, error: err.toString().slice(0, 100) });
+  }
+}
+
+function testLiveFx() {
+  Logger.log(fetchLiveFx_({ parameter: {} }).getContent());
 }
 
 

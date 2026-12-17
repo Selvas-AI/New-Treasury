@@ -229,6 +229,20 @@ export async function fetchOfficialRates(date: string): Promise<{ rates: Record<
   return { rates: raw.rates, date: raw.date }
 }
 
+/** 실시간 환율 1건 — 하나은행 고시회차(표시 전용). JPY 는 원/100엔(per100). */
+export interface LiveFxRate { code: string; price: number; change: number; changeRate: number; per100?: boolean }
+export interface LiveFxResult { rates: LiveFxRate[]; tradedAt: string | null; source: string }
+
+/**
+ * 실시간 환율 (GAS ?type=fxlive, 60초 캐시) — **표시 전용**.
+ * 판정·금액 계산에는 절대 쓰지 말 것: 판정 정본은 fetchOfficialRates(09:00 매매기준율)다.
+ */
+export async function fetchLiveRates(): Promise<LiveFxResult> {
+  const raw = await gasGet<{ success: boolean; error?: string } & LiveFxResult>({ type: 'fxlive' }, TIMEOUT_MS, false)
+  if (!raw.success) throw new Error(raw.error ?? '실시간 환율 조회 실패')
+  return { rates: raw.rates ?? [], tradedAt: raw.tradedAt ?? null, source: raw.source ?? '' }
+}
+
 /** 참고 환율(비공식, 해외 API 일 1회 갱신) — 공식 환율을 한 번도 받지 못했을 때의 폴백 전용 */
 export async function fetchExchangeRates(): Promise<Record<string, number>> {
   const raw = await gasGet<GasFxRaw>({ type: 'fx' })
