@@ -19,7 +19,8 @@ export function FxLiveTicker({ selected }: { selected?: string }) {
     '참고용 표시입니다. 리짐 판정·권고 금액은 서울외국환중개 09:00 매매기준율(하루 고정)로 계산합니다.'
 
   return (
-    <div className="flex w-full items-center gap-2 sm:w-[30rem]" title={title}>
+    <div className="flex w-full flex-col items-end gap-0.5 sm:w-[30rem]" title={title}>
+    <div className="flex w-full items-center gap-2">
       <span className="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-500 dark:bg-slate-800 dark:text-slate-400">
         실시간{time ? ` ${time}` : ''}
       </span>
@@ -57,6 +58,10 @@ export function FxLiveTicker({ selected }: { selected?: string }) {
           </div>
         )}
       </div>
+    </div>
+      <p className="text-[10px] text-gray-400 dark:text-slate-500">
+        출처: {data?.source || '하나은행 고시회차(네이버 금융)'}{time ? ` · ${time}` : ''} · 참고용 — 판정·금액은 09:00 서울외국환중개 매매기준율
+      </p>
     </div>
   )
 }
