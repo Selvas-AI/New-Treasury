@@ -88,6 +88,7 @@
 | **매각 출금 계좌 · 계좌별 FIFO**(2026-12-17) | `lib/fxLots.DEFAULT_SALE_ACCOUNT`(보통예금) + `saleFifoAcqRate`(보통예금 안 FIFO, 재고 0이면 전체 폴백) · 체결 모달 기본 출금 계좌 동일 | 계좌 구분 없는 전체 FIFO로 지시 acq_rate 추정(MMDA 고원가 로트가 섞임) |
 | **판정·환산 환율**(2026-12-17) | `useFx` = 서울외국환중개 매매기준율(GAS `?type=fxofficial`, 09:00 전 전영업일·이후 당일, 하루 고정) · `officialRateTargetDate` | open.er-api 참고 환율을 판정에 사용(공식 조회 전면 실패 시에만 폴백·경고 표시) |
 | **분기 환산 · 연말 재평가**(2026-12-17) | 분기(3·6·9월) = `lib/fxTranslation` 조회 전용(다음 분기 환입) · 12월 = RPC `revalue_fx_lots_year_end`(동일 계좌 재평가 로트, `txn_type='revaluation'`) · `FxTranslationCard` | 분기 환산을 원장에 반영, 로트 acq_rate 직접 수정 |
+| **밴드 하한 복귀(리셋)**(2026-12-17) | `lib/fxBandReset.planBandReset` → `fxBasketDecision.applyBandReset` · 시작일 `fx_band_reset_since`(실무 화면 live·ready 일 때만 저장) · 파라미터 `fx_reset_wait_bizdays`(20)/`fx_reset_step_pct`(1) — ② 정책 기준 | 상한까지만 복귀("쫀쫀바리"), 재량분을 한도초과 지시에 합쳐 등록(의무=threshold, 하한 복귀분=regime 으로 분리) |
 | 매각 지시 payload | `buildThresholdOrderPayload` / `registerRegimeOrder` | 화면마다 propose 인자 직접 조립 |
 | **체결(집행)·취소** | **외화거래명세 › 외화매도이력 한 곳** | 다른 화면에 체결 모달 복제 |
 | FIFO 소진 | 서버 RPC(`complete_fx_trade_fill` 등) / 미리보기는 `previewFifoConsumption` | 클라이언트에서 잔액 직접 수정 |

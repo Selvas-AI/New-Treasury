@@ -17,6 +17,7 @@
 import { useMemo, useState } from 'react'
 import { NumInput } from '../common/NumInput'
 import { FX_OPS_PARAM_KEYS, REGIME_CURRENCIES, regimeOpsFallback } from '../../lib/fxRegimeInputs'
+import { BAND_RESET_PARAM_KEYS, BAND_RESET_DEFAULTS } from '../../lib/fxBandReset'
 import type { DerivedOps } from '../../lib/cashflowFxDerive'
 import type { Company } from '../../types'
 
@@ -281,6 +282,36 @@ export default function FxRegimeOpsCard({
         쓰되, 확정값은 이 칸에 직접 입력합니다.
         {' '}이번 분기 <strong>기실현 손실</strong>은 외화거래명세 체결 실현손익에서 <strong>분기별로 자동 계산</strong>됩니다
         (원장에 없는 손실만 FX 리짐 전략 화면에서 보정 입력).
+      </p>
+
+      {/* ── 밴드 하한 복귀(리셋) 규칙 (2026-12-17, lib/fxBandReset) ── */}
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <label className="text-xs text-gray-600 dark:text-slate-300">
+          <span className="flex justify-between gap-2">
+            <span>리셋 대기 기간</span><span className="text-gray-400">영업일</span>
+          </span>
+          <div className="mt-1">
+            <ParamInput value={read(BAND_RESET_PARAM_KEYS.waitDays)} disabled={!canEdit}
+              placeholder={`${BAND_RESET_DEFAULTS.waitDays} (기본값 적용 중)`}
+              onChange={v => edit(BAND_RESET_PARAM_KEYS.waitDays, v)} />
+          </div>
+        </label>
+        <label className="text-xs text-gray-600 dark:text-slate-300">
+          <span className="flex justify-between gap-2">
+            <span>대기 후 주간 분할 매각</span><span className="text-gray-400">%p / 주</span>
+          </span>
+          <div className="mt-1">
+            <ParamInput value={read(BAND_RESET_PARAM_KEYS.stepPct)} disabled={!canEdit}
+              placeholder={`${BAND_RESET_DEFAULTS.stepPct} (기본값 적용 중)`}
+              onChange={v => edit(BAND_RESET_PARAM_KEYS.stepPct, v)} />
+          </div>
+        </label>
+      </div>
+      <p className="mt-1 text-[11px] text-gray-400 dark:text-slate-500">
+        비중이 <strong>상한을 넘으면</strong> 상한까지는 즉시 복귀(의무)하고, 이어서 <strong>하한까지</strong> 내립니다.
+        하한 구간은 판정 환율이 매각 계좌(보통예금) FIFO 로트 장부환율 이상인 만큼만 손실 없이 팔고,
+        아니면 대기합니다. 대기 기간이 지나도 하한에 못 가면 매주 위 %p 씩 분기 손실 한도 안에서 팝니다.
+        하한에 닿을 때까지 이 상태가 유지됩니다.
       </p>
 
       {bandInvalid && (

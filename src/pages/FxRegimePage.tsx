@@ -48,6 +48,7 @@ import PendingOrdersCard from '../components/fxRegime/PendingOrdersCard'
 import { fmtKRW, generateUUID } from '../lib/format'
 import { syncRegimeSnapshot, BASKET_SNAPSHOT_CURRENCY, type RegimeSnapshotHistoryEntry } from '../lib/fxRegimeSnapshot'
 import { useFxBasketDecision } from '../hooks/useFxBasketDecision'
+import { BAND_RESET_PARAM_KEYS } from '../lib/fxBandReset'
 import { buildRegimeOrderPayloads, type RegimeOrderPayload } from '../lib/fxRegimeOrder'
 import { restInsert } from '../lib/supabase'
 import RegimeHistoryCard from '../components/fxRegime/RegimeHistoryCard'
@@ -478,7 +479,13 @@ export default function FxRegimePage() {
     totalFundKRW: ctx.totalFundKRW, fxHoldingKRW: ctx.fxHoldingKRW,
     policyMaxRatio: ctx.policyMaxRatio, policyMinRatio: ctx.policyMinRatio,
   } : null, [inputSource, ctx.totalFundKRW, ctx.fxHoldingKRW, ctx.policyMaxRatio, ctx.policyMinRatio])
-  const basket = useFxBasketDecision(company, { policyData, params, ctxOverride: simCtx, realizedLossKRW: quarterLoss.totalKRW })
+  // 밴드 리셋의 '이번 주 분할 매각 완료' 판정 — 가장 최근 매각 지시일(취소 제외, 발생 경로 무관)
+  const lastSellOrderDate = useMemo(() => actualTradeHistory.data
+    .filter(t => t.direction === 'sell' && t.status !== '취소')
+    .reduce<string | null>((m, t) => (!m || t.trade_date > m ? t.trade_date : m), null),
+  [actualTradeHistory.data])
+  const basket = useFxBasketDecision(company, { policyData, params, ctxOverride: simCtx,
+    realizedLossKRW: quarterLoss.totalKRW, lastSellOrderDate })
   const leadCode   = basket.leadCode
   const leadShare  = basket.leadShare
   const leadSignal = basket.signal
@@ -553,6 +560,23 @@ export default function FxRegimePage() {
     }, todayStr(), user?.label ?? user?.code ?? 'system', recordRegimeHistory)
   }, [inputSource, basket.ready, basket.signal, basket.verdict, basket.regimeSuggestKRW, basket.leadCode,
       company, params, canEdit, user, recordRegimeHistory])
+
+  // ── 밴드 리셋 시작일 저장 (2026-12-17) ──
+  //   상한을 처음 넘은 날을 남겨야 '대기 N영업일 경과 → 분할 매각'을 셀 수 있다.
+  //   ⚠ 스냅샷과 같은 조건 — live · 편집 권한 · 로드 완료(ready). 로딩 중 빈 데이터로 쓰면
+  //     시작일이 지워졌다가 오늘로 다시 잡혀 대기 기간이 리셋된다(세션26차 since 사고).
+  const resetSinceWrittenRef = useRef<string>('')
+  useEffect(() => {
+    if (inputSource !== 'live' || !canEdit() || !basket.ready) return
+    const plan = basket.bandReset
+    if (!plan) return
+    const stored = params.getText(BAND_RESET_PARAM_KEYS.since)
+    if ((plan.nextSince ?? null) === (stored ?? null)) return
+    const stamp = `${company}|${plan.nextSince ?? 'null'}`
+    if (resetSinceWrittenRef.current === stamp) return
+    resetSinceWrittenRef.current = stamp
+    void params.set(BAND_RESET_PARAM_KEYS.since, null, plan.nextSince, user?.label ?? user?.code ?? 'system')
+  }, [inputSource, basket.ready, basket.bandReset, company, params, canEdit, user])
 
   // ── 수집 상태 ──────────────────────────────────────────────────────
   const [busy, setBusy]         = useState(false)

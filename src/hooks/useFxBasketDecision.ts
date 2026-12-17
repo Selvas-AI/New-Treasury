@@ -22,6 +22,7 @@ import { buildBasketDecision, type BasketDecision, type BasketCurrencyInput } fr
 import { FX_OPS_PARAM_KEYS, regimeOpsFallback } from '../lib/fxRegimeInputs'
 import { REGIME_SNAPSHOT_KEYS, BASKET_SNAPSHOT_CURRENCY } from '../lib/fxRegimeSnapshot'
 import { todayStr } from '../lib/bizDay'
+import { BAND_RESET_PARAM_KEYS, BAND_RESET_DEFAULTS } from '../lib/fxBandReset'
 import { saleFifoAcqRate, parseAccountPriority } from '../lib/fxLots'
 import { useQuarterRealizedLoss } from './useQuarterRealizedLoss'
 import type { RegimeOrderCurrencyInfo } from '../lib/fxRegimeOrder'
@@ -47,6 +48,11 @@ export function useFxBasketDecision(company: Company, opts: {
   ctxOverride?: Partial<TreasuryContext> | null
   /** 이번 분기 기실현 손실(원장 집계 + 보정) — 이미 조회했으면 넘긴다(F-08) */
   realizedLossKRW?: number
+  /**
+   * 가장 최근 매각 지시(취소 제외)의 지시일 — 밴드 리셋의 '이번 주 분할 매각 완료' 판정용.
+   * 넘기지 않으면 null(매주 몫을 아직 안 낸 것으로 본다 — 조회 전용 화면은 그래도 된다).
+   */
+  lastSellOrderDate?: string | null
 } = {}): FxBasketDecisionResult {
   const ownPolicy = usePolicyDashboard(opts.policyData ? null : company)
   const ownParams = usePolicyParams(opts.params ? null : company)
@@ -109,13 +115,19 @@ export function useFxBasketDecision(company: Company, opts: {
       prevLead: getText(REGIME_SNAPSHOT_KEYS.lead(BASKET_SNAPSHOT_CURRENCY)),
       today,
       ctxOverride: opts.ctxOverride ?? null,
+      bandReset: {
+        since: getText(BAND_RESET_PARAM_KEYS.since),
+        waitDays: get(BAND_RESET_PARAM_KEYS.waitDays) ?? BAND_RESET_DEFAULTS.waitDays,
+        stepPct: get(BAND_RESET_PARAM_KEYS.stepPct) ?? BAND_RESET_DEFAULTS.stepPct,
+        lastSellOrderDate: opts.lastSellOrderDate ?? null,
+      },
     })
     // params 는 메모이즈되지 않은 객체라 deps 로 쓰면 매 렌더 재계산된다 — 대신 data 를 쓴다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [company, policyData, params.data, fx.rates, today, opts.ctxOverride, realizedLossKRW,
       hUSD.series, hEUR.series, hJPY.series, hGBP.series,
       lUSD.lots, lEUR.lots, lJPY.lots, lGBP.lots,
-      lUSD.totalAmount, lEUR.totalAmount, lJPY.totalAmount, lGBP.totalAmount])
+      lUSD.totalAmount, lEUR.totalAmount, lJPY.totalAmount, lGBP.totalAmount, opts.lastSellOrderDate])
 
   const priorityText = params.getText('fx_fifo_account_priority')
   const lotsInfo = useMemo(() => {

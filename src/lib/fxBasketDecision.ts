@@ -36,6 +36,8 @@ import { allocateAcrossBasket, type FxAllocationRow, type FxBandExceedResult } f
 import { bepStats } from './fxPnl'
 import { availableAmount, previewFifoConsumption, unrealizedPnlKRW, type FxLot } from './fxLots'
 import { bizDaysBetween } from './bizDay'
+import { planBandReset, type BandResetPlan } from './fxBandReset'
+import { STALE_LIMIT_BIZDAYS } from './fxVerdict'
 import type { FxCode } from './treasuryCalc'
 
 /** 판정에 필요한 최소 표본 (useFxRegime.MIN_SERIES_LENGTH 와 같은 값) */
@@ -105,6 +107,11 @@ export interface BasketDecisionInput {
   today: string
   /** 시뮬레이션 모드에서만 — 실험값으로 ctx 를 덮어쓴다 */
   ctxOverride?: Partial<TreasuryContext> | null
+  /**
+   * 밴드 하한 복귀(리셋) 상태 (2026-12-17, lib/fxBandReset). 없으면 리셋 계층을 적용하지 않는다
+   * (기존 동작 그대로 — 테스트·다른 소비처 호환).
+   */
+  bandReset?: { since: string | null; waitDays: number; stepPct: number; lastSellOrderDate: string | null } | null
 }
 
 export interface BasketBudget {
@@ -175,6 +182,8 @@ export interface BasketDecision {
    * 원장 로트가 없는 통화는 빠진다.
    */
   valuation: { code: string; rate: number; pnlKRW: number }[]
+  /** 밴드 하한 복귀 계획 — 입력에 bandReset 이 없거나 판정 불가면 null */
+  bandReset: BandResetPlan | null
 }
 
 /** 마지막 시계열 값 → 시장환율 → 바구니 내재환율 순으로 원/1외화 환율을 고른다 */
@@ -232,6 +241,7 @@ export function buildBasketDecision(input: BasketDecisionInput): BasketDecision 
     leadCode, leadShare, signal: s, ctx, staleDays: null, budget: null, verdict: null,
     allocation: [], regimeExecKRW: 0, regimeAllocation: [], regimeSuggestKRW: 0,
     currencyTargets: [], leadTargetRatio: s?.decision.appliedTargetRatio ?? null, valuation,
+    bandReset: null,
   })
   if (!leadSignal) return empty(null)
 
@@ -347,12 +357,99 @@ export function buildBasketDecision(input: BasketDecisionInput): BasketDecision 
       }))
     : []
 
-  return {
+  const base: BasketDecision = {
     leadCode, leadShare, signal, ctx, staleDays, budget, verdict,
     allocation, regimeExecKRW, regimeAllocation,
     regimeSuggestKRW: verdict.kind === 'blocked' ? 0 : regimeSuggestKRW,
     currencyTargets, leadTargetRatio: leadSignal.decision.appliedTargetRatio, valuation,
+    bandReset: null,
   }
+  if (!input.bandReset || (staleDays != null && staleDays > STALE_LIMIT_BIZDAYS)) return base
+
+  // ── 밴드 하한 복귀(리셋) 계층 (2026-12-17) ──
+  //   의무(상한 복귀)·리짐 권고는 위에서 그대로 산출하고, 재량 구간(상한~하한) 매각만 얹는다.
+  //   판정 환율이 오래됐으면(staleDays) 적용하지 않는다 — 유리 판정이 의미가 없다.
+  const plan = planBandReset({
+    currentRatio: ctx.totalFundKRW > 0 ? ctx.fxHoldingKRW / ctx.totalFundKRW : 0,
+    minRatio: ctx.policyMinRatio ?? null,
+    maxRatio: ctx.policyMaxRatio ?? null,
+    denominatorKRW: ctx.totalFundKRW,
+    basket: input.basket,
+    currencies: Object.fromEntries(Object.entries(input.currencies)
+      .map(([code, c]) => [code, { fifoLots: c.fifoLots ?? [], rate: rateOf(code, input) }])),
+    since: input.bandReset.since,
+    today: input.today,
+    waitDays: input.bandReset.waitDays,
+    stepPct: input.bandReset.stepPct,
+    lastSellOrderDate: input.bandReset.lastSellOrderDate,
+    lossRemainingKRW: capKRW > 0 ? Math.max(0, remainingKRW - preview(rows, scale).loss) : null,
+  })
+  return applyBandReset(base, plan, band.over ? band.excessKRW : 0, input.basket)
+}
+
+const eokB = (v: number) => {
+  const a = Math.abs(v)
+  if (a >= 1e8) return `${(v / 1e8).toFixed(1)}억원`
+  if (a >= 1e4) return `${Math.round(v / 1e4).toLocaleString()}만원`
+  return `${Math.round(v).toLocaleString()}원`
+}
+
+/** 두 배분표를 통화별로 합친다 */
+function mergeAllocation(a: FxAllocationRow[], b: FxAllocationRow[]): FxAllocationRow[] {
+  const m = new Map<string, FxAllocationRow>()
+  for (const r of [...a, ...b]) {
+    const p = m.get(r.code)
+    m.set(r.code, p
+      ? { ...p, krwAmount: p.krwAmount + r.krwAmount,
+          nativeAmount: p.nativeAmount != null && r.nativeAmount != null ? p.nativeAmount + r.nativeAmount : (p.nativeAmount ?? r.nativeAmount) }
+      : { ...r })
+  }
+  return [...m.values()].sort((x, y) => y.krwAmount - x.krwAmount)
+}
+
+/**
+ * 리셋 계획을 판정 결과에 얹는다.
+ *   · 의무(상한 복귀) + 재량(하한 복귀) 합계가 기존 조치 금액보다 크면 조치 카드를 그 금액으로 바꾼다.
+ *   · 재량분은 리짐 지시(regime)로 등록한다 — 의무분은 기존처럼 한도초과 지시(threshold)로 따로 발의한다.
+ *     (두 지시의 합 = 조치 카드 금액. 같은 의무를 두 번 등록하지 않는다)
+ *   · 대기 중이면 금액은 바꾸지 않고 근거·주의 문구만 붙인다.
+ */
+export function applyBandReset(d: BasketDecision, plan: BandResetPlan, obligationKRW: number,
+                               basket: BasketRows): BasketDecision {
+  const out: BasketDecision = { ...d, bandReset: plan }
+  const v = d.verdict
+  if (!v || plan.phase === 'off' || !plan.reason) return out
+
+  const resetTotal = obligationKRW + plan.execKRW
+  const current = v.orderKRW ?? 0
+  if (plan.execKRW > 0 && resetTotal > current + 1) {
+    const T = d.ctx.totalFundKRW
+    out.verdict = {
+      ...v,
+      kind: 'sell',
+      tone: 'act',
+      headline: plan.phase === 'mechanical'
+        ? '리셋 대기 기간이 지났습니다. 이번 주 분할 매각을 집행합니다.'
+        : '정책 하한까지 내리는 구간입니다. 손실 없이 팔 수 있는 만큼 환전합니다.',
+      order: `총 ${eokB(resetTotal)} 환전` +
+        (obligationKRW > 0 ? ` — 상한 복귀 ${eokB(obligationKRW)} + 하한 복귀 ${eokB(plan.execKRW)}` : ' — 하한 복귀분'),
+      reasons: [...v.reasons, plan.reason],
+      caveat: plan.cappedByLoss
+        ? '분기 손실 한도 때문에 분할 매각이 축소됐습니다 — 한도 조정은 회의체 승인이 필요합니다.'
+        : v.caveat,
+      orderKRW: resetTotal,
+      expectedRatioAfter: T > 0 ? Math.max(0, v.currentRatio - resetTotal / T) : null,
+    }
+    out.allocation = mergeAllocation(obligationKRW > 0 ? allocateAcrossBasket(obligationKRW, basket) : [], plan.rows)
+    if (plan.execKRW > d.regimeExecKRW) {
+      out.regimeExecKRW = plan.execKRW
+      out.regimeAllocation = plan.rows.map(r => ({ code: r.code, sharePct: r.sharePct, krwAmount: r.krwAmount, nativeAmount: r.nativeAmount }))
+    }
+    return out
+  }
+  // 금액은 그대로 — 대기 사유만 덧붙인다
+  out.verdict = { ...v, reasons: [...v.reasons, plan.reason] }
+  return out
 }
 
 /**
