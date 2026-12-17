@@ -53,6 +53,8 @@ interface FxLotRow {
   transfer_id?: string | null; investment_id?: string | null
   /** 장부에 생긴 날 — fx_fifo_integrity_and_scope.sql 적용 전에는 없다(acquired_date 로 폴백) */
   available_from?: string | null
+  revaluation_id?: string | null
+  interest_start_date?: string | null
 }
 
 function mapRow(row: FxLotRow): FxLot {
@@ -63,6 +65,8 @@ function mapRow(row: FxLotRow): FxLot {
     sourceType: row.source_type, sourceId: row.source_id,
     transferId: row.transfer_id ?? null, investmentId: row.investment_id ?? null,
     availableFrom: row.available_from ?? null,
+    revaluationId: row.revaluation_id ?? null,
+    interestStartDate: row.interest_start_date ?? null,
     memo: row.memo }
 }
 

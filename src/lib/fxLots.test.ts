@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  consumeFifoLots, previewFifoConsumption, weightedBookRate, fifoAcqRate,
+  consumeFifoLots, previewFifoConsumption, weightedBookRate, fifoAcqRate, saleFifoAcqRate,
   isLotAvailable, availableAmount, parseAccountPriority,
   expectedTermInterestFx, interestStartDate, type FxLot,
 } from './fxLots'
@@ -212,5 +212,24 @@ describe('fifoAcqRate — 매각 지시 취득환율 (2026-12-11 리포트)', ()
     expect(fifoAcqRate(pool, 1000, '2026-12-11')!.covered).toBe(600)
     expect(fifoAcqRate(pool, 100, '2026-12-11', undefined, 600)).toBeNull()
     expect(fifoAcqRate([], 100)).toBeNull()
+  })
+})
+
+describe('saleFifoAcqRate — 계좌별 FIFO, 기본 출금 계좌 보통예금 (2026-12-17)', () => {
+  const pool: FxLot[] = [
+    lot({ id: 'mm-old', acquiredDate: '2025-01-01', remainingAmount: 500, acqRate: 1450, accountType: 'mmda' }),
+    lot({ id: 'dd1', acquiredDate: '2026-10-01', remainingAmount: 300, acqRate: 1320 }),
+  ]
+
+  it('MMDA 고원가 로트가 더 오래돼도 보통예금 안에서만 FIFO 한다', () => {
+    const r = saleFifoAcqRate(pool, 200, '2026-12-17')!
+    expect(r.rate).toBeCloseTo(1320, 6)
+    expect(r.account).toBe('demand_deposit')
+  })
+
+  it('보통예금 재고가 전혀 없으면 전체 로트로 폴백한다', () => {
+    const r = saleFifoAcqRate(pool.filter(l => l.accountType === 'mmda'), 100, '2026-12-17')!
+    expect(r.rate).toBeCloseTo(1450, 6)
+    expect(r.account).toBeNull()
   })
 })

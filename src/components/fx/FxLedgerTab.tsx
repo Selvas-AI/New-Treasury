@@ -434,6 +434,15 @@ export function FxLedgerTab({
                                 대체
                               </span>
                             )}
+                            {lot.sourceType === 'revaluation' && (
+                              <span className="ml-1 rounded bg-emerald-100 px-1 py-0.5 text-[10px] text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                                title={'연말 결산 재평가로 다시 잡힌 로트입니다.\n'
+                                  + '· 장부환율 = 결산일 서울외국환중개 매매기준율(다음 해 기초 장부환율)\n'
+                                  + '· 계좌와 취득일(계좌 안 FIFO 순서)은 원 로트를 그대로 승계합니다.\n'
+                                  + '· 원 장부환율과의 차액은 결산일에 외화환산손익으로 기록됐습니다.'}>
+                                결산
+                              </span>
+                            )}
                             {lot.sourceType === 'interest' && (
                               <span className="ml-1 rounded bg-purple-100 px-1 py-0.5 text-[10px] text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">
                                 이자

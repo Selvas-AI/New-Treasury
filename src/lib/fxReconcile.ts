@@ -22,6 +22,8 @@
  *   (과거엔 하루치만 차감해 가짜 미반영이 떴다).
  *
  * 개시 로트(opening)는 거래가 아니라 최초 재고 스냅샷이라 제외한다.
+ * 연말 결산 재평가(revaluation)도 제외한다 — 같은 계좌 안에서 장부환율만 바꾸는 장부 처리라
+ * 잔액이 변하지 않는다(소진은 결산일, 새 로트는 다음 날로 찍혀 구간이 갈리면 가짜 미반영이 뜬다).
  */
 
 /** 운전자금(daily.fx_*)에 해당하는 계좌유형 — 정기예금은 운용자금이라 제외 */
@@ -37,7 +39,10 @@ export interface ReconcileLot {
   available_from?: string | null
   transfer_id?: string | null
 }
-export interface ReconcileConsumption { lot_id: string; disposed_date: string; amount: number }
+export interface ReconcileConsumption {
+  lot_id: string; disposed_date: string; amount: number
+  source_type?: string | null
+}
 
 export interface ReconcilePending {
   dailyId: string
@@ -81,12 +86,12 @@ export function computeReconcilePending(input: {
   const netByDate = new Map<string, number>()
   const add = (d: string, v: number) => netByDate.set(d, (netByDate.get(d) ?? 0) + v)
   for (const l of input.lots) {
-    if (l.source_type === 'opening' || !isOp(l.account_type)) continue
+    if (l.source_type === 'opening' || l.source_type === 'revaluation' || !isOp(l.account_type)) continue
     add(lotCreatedDate(l, input.transferDates), Number(l.original_amount))
   }
   for (const c of input.consumptions) {
     const l = lotById.get(c.lot_id)
-    if (!l || !isOp(l.account_type)) continue
+    if (!l || !isOp(l.account_type) || c.source_type === 'revaluation') continue
     add(c.disposed_date, -Number(c.amount))
   }
   const dates = [...netByDate.keys()].sort()

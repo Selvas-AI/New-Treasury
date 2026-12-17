@@ -9,7 +9,7 @@ import { FillConsumptionCard } from './FillConsumptionDetail'
 import { orderTypeLabel } from '../../lib/fxOrderType'
 import { addBizDays, bizDaysBetween, todayStr } from '../../lib/bizDay'
 import type { Company, FxTradeRecord, FxTradeFill, FxLotConsumption } from '../../types'
-import { fifoAcqRate, type FxLot } from '../../lib/fxLots'
+import { saleFifoAcqRate, type FxLot } from '../../lib/fxLots'
 
 const FX_CODES = ['USD', 'EUR', 'JPY', 'GBP', 'CNY']
 const STATUS_LIST = ['발의', '승인', '부분체결', '완료', '취소']
@@ -252,7 +252,7 @@ export function FxOrdersTab({ company, currency, pendingOrders, initialOrderId, 
     for (const o of queue) {
       const rem = Math.max(0, o.amount_fx - (o.filled_amount ?? 0))
       if (rem <= 0) continue
-      const est = fifoAcqRate(lots, rem, today, accountPriority, skip)
+      const est = saleFifoAcqRate(lots, rem, today, accountPriority, skip)
       if (est) out.set(o.id, est.rate)
       skip += rem
     }

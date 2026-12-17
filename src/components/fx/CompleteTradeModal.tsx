@@ -4,7 +4,7 @@ import { todayStr } from '../../lib/bizDay'
 import { fmtKRW, fmtNumber } from '../../lib/format'
 import { useFxLots } from '../../hooks/useFxLots'
 import { usePolicyParams } from '../../hooks/usePolicyParams'
-import { previewFifoConsumption, parseAccountPriority, ACCOUNT_TYPE_LABEL } from '../../lib/fxLots'
+import { previewFifoConsumption, parseAccountPriority, ACCOUNT_TYPE_LABEL, DEFAULT_SALE_ACCOUNT } from '../../lib/fxLots'
 import type { FxTradeRecord } from '../../types'
 
 // 오늘 날짜는 lib/bizDay 의 todayStr(KST 로컬)을 쓴다 — toISOString 은 UTC 라 오전 9시 전엔 하루 전이 된다.
@@ -37,8 +37,9 @@ export function CompleteTradeModal({ record, onSubmit, onClose }: {
   const [fillDate, setFillDate] = useState(todayStr())
   const [rate, setRate] = useState('')
   // 출금 계좌 — 달러 매각은 보통예금·MMDA 어느 쪽에서도 나갈 수 있다(회사 규칙 표).
-  // 'auto' = 정책 우선순위를 따름.
-  const [account, setAccount] = useState<'auto' | 'demand_deposit' | 'mmda' | 'term_deposit'>('auto')
+  // 'auto' = 정책 우선순위를 따름. 기본은 보통예금(실무: 달러 환전은 보통예금에서 — 계좌별 FIFO).
+  // ⚠ 매각 지시의 acq_rate 추정(saleFifoAcqRate)과 같은 계좌여야 손익이 맞는다.
+  const [account, setAccount] = useState<'auto' | 'demand_deposit' | 'mmda' | 'term_deposit'>(DEFAULT_SALE_ACCOUNT)
   // 매각대금 입금 원화 계좌 — 자금일보 자동 연동이 이 행에 입금으로 붙인다(lib/fxSaleLink)
   const [krwAccount, setKrwAccount] = useState<SaleKrwAccount>('krw_demand')
   const [saving, setSaving] = useState(false)
@@ -199,7 +200,9 @@ export function CompleteTradeModal({ record, onSubmit, onClose }: {
                 {fifo.shortfall > 0 && (
                   <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">
                     ⚠ 환전 가능 재고가 {fmtNumber(fifo.shortfall, record.currency === 'JPY' ? 0 : 2)} {record.currency} 부족합니다
-                    (정기예금은 만기 전 소진 불가). 이대로 저장하면 서버에서 거부될 수 있습니다.
+                    {account === 'auto'
+                      ? '(정기예금은 만기 전 소진 불가). 이대로 저장하면 서버에서 거부될 수 있습니다.'
+                      : `(${ACCOUNT_TYPE_LABEL[account]} 기준). 다른 계좌에 재고가 있으면 먼저 외화거래명세 › 데이터 등록 › 계좌 간 대체로 ${ACCOUNT_TYPE_LABEL[account]}에 옮긴 뒤 체결하세요.`}
                   </p>
                 )}
               </>

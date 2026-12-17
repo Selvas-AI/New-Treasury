@@ -16,6 +16,7 @@ import { FxLedgerTab } from '../components/fx/FxLedgerTab'
 import { FxOrdersTab } from '../components/fx/FxOrdersTab'
 import { FxLotAdminTab } from '../components/fx/FxLotAdminTab'
 import FxBandExceedPanel from '../components/fx/FxBandExceedPanel'
+import { FxTranslationCard } from '../components/fx/FxTranslationCard'
 
 const CURRENCIES: FxCode[] = ['USD', 'EUR', 'JPY', 'GBP', 'CNY']
 const CARD = 'rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900'
@@ -48,7 +49,7 @@ function Stat({ label, value, help }: { label: string; value: string; help?: str
  */
 export default function FxLedgerPage() {
   const { company } = usePageCompany('/fx-ledger')
-  const { user, canEdit, canAction } = useAuth()
+  const { user, canEdit, canAction, canApprove } = useAuth()
   // ⚠ 삭제는 섹션 권한(fx_trade)으로 판정한다. 레거시 canDelete() 는 전역 can_delete
   //   플래그만 봐서 권한 트리 설정이 반영되지 않았다.
   const canDeleteFxTrade = canAction('fx_trade', 'delete')
@@ -216,6 +217,7 @@ export default function FxLedgerPage() {
                 ['매각(환전)', txnPnl.sale, '환차손익 정본 — 원화로 환전한 실적'],
                 ['대외 지급',   txnPnl.payment, '매입대금·수수료 등 — 매각 실적이 아님'],
                 ['계좌 대체',   txnPnl.transfer, '원가승계면 0, 재평가 정책일 때만 발생'],
+                ['연말 결산 재평가', txnPnl.revaluation, '외화환산손익 — 처분이 아님(다음 해 기초 장부환율 확정)'],
               ] as const).map(([label, v, hint]) => (
                 <tr key={label} className="border-b border-gray-100 dark:border-slate-800">
                   <td className="py-1.5 font-medium whitespace-nowrap">{label}</td>
@@ -228,6 +230,10 @@ export default function FxLedgerPage() {
             </tbody>
           </table>
         </div>
+        <FxTranslationCard company={company} currency={currency}
+          lots={ledger.lots} consumptionsByLotId={fillsData.consumptionsByLotId}
+          canRevalue={user?.role === 'master' || user?.role === 'admin' || canApprove()}
+          userCode={user?.code ?? 'unknown'} onChanged={refreshAll} />
         <div className={CARD}>
           <div className="text-sm font-semibold">읽는 법</div>
           <div className="mt-2 text-xs leading-relaxed text-gray-600 dark:text-slate-300">개시 이전 매각은 확정 실적만 복원하며 현재 로트를 다시 차감하지 않습니다. 개시 이후 거래부터 FIFO 소진 명세와 연결됩니다(① 원장 탭에서 확인). 수수료가 없는 CSV 이력은 수수료 차감 전 손익입니다.</div>

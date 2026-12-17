@@ -11,12 +11,8 @@ import { useFx } from '../../hooks/useFx'
  * ⚠ 정상일 때는 아무것도 렌더하지 않는다(상시 배너는 곧 무시당한다).
  */
 export default function FxRateNotice({ className = '' }: { className?: string }) {
-  const { stale, unavailable, ratesAt, fetchRates, loading } = useFx()
+  const { stale, unavailable, rateDate, source, fetchRates, loading } = useFx()
   if (!stale && !unavailable) return null
-
-  const at = ratesAt
-    ? new Date(ratesAt).toLocaleString('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-    : null
 
   const danger = unavailable
   return (
@@ -25,13 +21,18 @@ export default function FxRateNotice({ className = '' }: { className?: string })
         ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300'
         : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300'
     } ${className}`}>
-      <span className="font-semibold">{danger ? '⚠ 환율 조회 실패 — 외화 미반영' : '⏱ 최신 환율 아님'}</span>
+      <span className="font-semibold">
+        {danger ? '⚠ 환율 조회 실패 — 외화 미반영'
+          : source === 'reference' ? '⚠ 공식 환율 미조회 — 참고 환율 사용 중' : '⏱ 오늘 고시 환율 아님'}
+      </span>
       <span>
         {danger
           ? '외화 잔액이 원화 환산되지 않아 합계에서 빠져 있습니다. 이 화면의 총액을 그대로 신뢰하지 마세요.'
-          : `마지막으로 받은 ${at} 기준 환율로 환산 중입니다.`}
+          : source === 'reference'
+            ? '서울외국환중개 매매기준율을 받지 못해 비공식 참고 환율(해외 API)로 환산 중입니다. 판정·권고 금액이 회계 환율과 다를 수 있습니다.'
+            : `서울외국환중개 ${rateDate ?? '이전'} 고시 매매기준율로 환산 중입니다(최신 고시 미조회).`}
       </span>
-      <button type="button" onClick={() => void fetchRates()} disabled={loading}
+      <button type="button" onClick={() => void fetchRates(true)} disabled={loading}
         className="ml-auto rounded border border-current px-2 py-0.5 font-medium disabled:opacity-50">
         {loading ? '조회 중…' : '환율 다시 조회'}
       </button>

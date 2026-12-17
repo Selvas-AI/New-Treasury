@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { restSelect, restUpsert } from '../lib/supabase'
 import { fetchFxHistory, isGasBlocked } from './useGas'
+import { useFx } from './useFx'
 import { prevBizDay, todayStr } from '../lib/bizDay'
 
 /** ECOS가 100단위로 고시하는 통화 (원/100엔) */
@@ -384,10 +385,23 @@ export function useFxHistory(currency: string, opts: UseFxHistoryOptions = {}) {
    * 손익·결제버퍼·지시 금액이 100배 어긋났다. 엔진·차트·앵커에는 반드시 이 값을 쓴다.
    * `data`(원값)는 DB·수집 현황 표시용으로만 남긴다.
    */
-  const series = useMemo(
-    () => data.map(p => ({ date: p.date, rate: normalizedRate(p) })),
-    [data],
-  )
+  //
+  // ⭐ 당일 공식 판정 환율을 끝에 붙인다 (2026-12-17).
+  //   ECOS 는 전 영업일까지만 들어와 있어, 판정 환율(09:00 확정 당일 매매기준율)과 국면 판정의
+  //   기준 환율이 하루 어긋났다. 둘은 같은 원천(서울외국환중개)이라 나중에 ECOS 가 같은 날짜를
+  //   채워도 값이 같다. 공식 값일 때만, 마지막 날짜보다 뒤일 때만 붙인다.
+  const fx = useFx()
+  const officialRate = fx.source === 'official'
+    ? fx.rates.find(r => r.code === currency)?.rate ?? 0 : 0
+  const officialDate = fx.source === 'official' ? fx.rateDate : null
+  const series = useMemo(() => {
+    const out = data.map(p => ({ date: p.date, rate: normalizedRate(p) }))
+    const last = out[out.length - 1]
+    if (officialDate && officialRate > 0 && last && officialDate > last.date) {
+      out.push({ date: officialDate, rate: officialRate })
+    }
+    return out
+  }, [data, officialDate, officialRate])
 
   return useMemo(
     () => ({ data, series, latest, loading, error, reload: load }),

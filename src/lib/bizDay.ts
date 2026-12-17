@@ -290,3 +290,9 @@ function toLocal(d: Date): string {
 function pad(n: number): string {
   return String(n).padStart(2, '0')
 }
+
+/** 해당 월의 마지막 영업일 — 결산월 환산 기준일(서울외국환중개 고시일) */
+export function lastBizDayOfMonth(year: number, month: number): string {
+  const last = new Date(year, month, 0)   // month 는 1~12, day 0 = 전월 말일
+  return snapToBizDay(toLocal(last))
+}

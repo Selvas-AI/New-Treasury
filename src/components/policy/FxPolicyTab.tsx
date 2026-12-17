@@ -19,7 +19,7 @@ import FxRegimeStandardTab from './FxRegimeStandardTab'
 import { useFxTradeHistory } from '../../hooks/useFxTradeHistory'
 import { useToast } from '../../contexts/ToastProvider'
 import { addBizDays, bizDaysBetween, todayStr } from '../../lib/bizDay'
-import { fifoAcqRate, parseAccountPriority } from '../../lib/fxLots'
+import { saleFifoAcqRate, parseAccountPriority } from '../../lib/fxLots'
 import type { Company, FxCode, FxTradeRecord } from '../../types'
 
 // 4개 통화 (ECOS 지원 통화만 — CNY 제외)
@@ -471,7 +471,7 @@ export default function FxPolicyTab({ company }: { company: Company }) {
   // ⭐ 비워두면 **이번에 소진될 로트**의 가중평균(fifoAcqRate). 보유 전체 평균(bookRate)은
   //   팔지 않는 정기예금까지 섞여 예상 손익이 부풀려진다(2026-12-11). 수량 미입력 시에만 전체 평균.
   const fifoPriorityText = params.getText('fx_fifo_account_priority')
-  const tradeFifoAcq = useMemo(() => fifoAcqRate(tradeLots.lots, Number(tradeAmt) || 0, todayStr(),
+  const tradeFifoAcq = useMemo(() => saleFifoAcqRate(tradeLots.lots, Number(tradeAmt) || 0, todayStr(),
     parseAccountPriority(fifoPriorityText))?.rate ?? null, [tradeLots.lots, tradeAmt, fifoPriorityText])
   const effectiveAcqRate: number | null =
     Number(String(tradeAcqRate).replace(/,/g, '')) || tradeFifoAcq || tradeLots.bookRate || null

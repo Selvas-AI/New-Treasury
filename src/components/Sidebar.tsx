@@ -241,12 +241,14 @@ export default function Sidebar({ collapsed, onCollapse, onNavClick }: Props) {
         )}
       </nav>
 
-      {/* ── 하단: 실시간 환율 ── */}
+      {/* ── 하단: 판정 환율(서울외국환중개 매매기준율) ── */}
       <div className="border-t border-gray-700 shrink-0" ref={fxRef}>
         {!collapsed ? (
           <div className="px-3 py-3">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs text-gray-500 uppercase tracking-wider">실시간 환율</span>
+              <span className="text-xs text-gray-500 tracking-wider" title="서울외국환중개 매매기준율 — 매일 09:00 당일 고시로 갱신">
+                매매기준율{fx.rateDate ? ` · ${fx.rateDate.slice(5)} 고시` : ''}{fx.source === 'reference' ? ' (참고)' : ''}
+              </span>
               {fx.loading ? (
                 <span className="text-xs text-gray-600 dark:text-slate-300 animate-pulse">조회 중…</span>
               ) : (
@@ -313,7 +315,7 @@ export default function Sidebar({ collapsed, onCollapse, onNavClick }: Props) {
                 if (!fx.rates.length && !fx.loading) void fx.fetchRates()
               }}
               className="text-gray-500 hover:text-gray-300 text-base transition-colors p-1 rounded hover:bg-gray-700"
-              title="실시간 환율"
+              title="매매기준율"
             >
               💱
             </button>
@@ -325,7 +327,9 @@ export default function Sidebar({ collapsed, onCollapse, onNavClick }: Props) {
                 className="absolute left-full bottom-0 ml-2 w-44 bg-gray-800 border border-gray-700 rounded-xl shadow-2xl px-3 py-3 z-50"
               >
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs text-gray-400 font-medium">실시간 환율</span>
+                  <span className="text-xs text-gray-400 font-medium">
+                    매매기준율{fx.rateDate ? ` · ${fx.rateDate.slice(5)}` : ''}
+                  </span>
                   <button
                     onClick={() => void fx.fetchRates()}
                     className="text-xs text-gray-600 dark:text-slate-300 hover:text-gray-400 transition-colors"

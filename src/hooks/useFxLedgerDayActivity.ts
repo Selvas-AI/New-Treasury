@@ -37,11 +37,11 @@ export function useFxLedgerDayActivity(company: Company | null, txnDate: string 
     const [{ data: lots }, { data: cons }] = await Promise.all([
       restSelect<LotRow>('fx_lots', {
         match: { company, acquired_date: txnDate },
-        filters: ['source_type=not.in.(opening,transfer)'], limit: 200,
+        filters: ['source_type=not.in.(opening,transfer,revaluation)'], limit: 200,
       }),
       restSelect<ConsRow>('fx_lot_consumptions', {
         match: { company, disposed_date: txnDate },
-        filters: ['source_type=not.in.(transfer)'], limit: 200,
+        filters: ['source_type=not.in.(transfer,revaluation)'], limit: 200,
       }),
     ])
     const out: LedgerDayFlow[] = [

@@ -4,7 +4,7 @@ import { addBizDays, todayStr } from '../../lib/bizDay'
 import { useFxLots } from '../../hooks/useFxLots'
 import { useFx } from '../../hooks/useFx'
 import { usePolicyParams } from '../../hooks/usePolicyParams'
-import { fifoAcqRate, parseAccountPriority } from '../../lib/fxLots'
+import { saleFifoAcqRate, parseAccountPriority } from '../../lib/fxLots'
 import { ORDER_TYPE_LABEL, type FxOrderType } from '../../lib/fxOrderType'
 import type { Company, FxCode } from '../../types'
 
@@ -65,7 +65,7 @@ export default function FxOrderProposeModal({ company, defaultCurrency, onSubmit
   const accountPriorityText = params.getText('fx_fifo_account_priority')
   const accountPriority = useMemo(() => parseAccountPriority(accountPriorityText), [accountPriorityText])
   // 계산은 lib/fxLots.fifoAcqRate 한 곳 — 리짐·한도초과·재량 발의와 같은 규칙
-  const fifoAcq = useMemo(() => fifoAcqRate(lots, amtNum, orderDate, accountPriority),
+  const fifoAcq = useMemo(() => saleFifoAcqRate(lots, amtNum, orderDate, accountPriority),
     [lots, amtNum, orderDate, accountPriority])
 
   // 예상 환차손익도 같은 기준(이번 소진분)으로 계산한다 — 체결 후 확정값과 맞춰지도록.

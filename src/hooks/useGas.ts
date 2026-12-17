@@ -219,6 +219,17 @@ export async function fetchBondByName(bondName: string): Promise<BondSearchResul
 }
 
 /** 환율 조회 — GAS v3: type=fx → { success, rates: { USD, EUR, ... } } */
+/**
+ * 공식 판정 환율 — 서울외국환중개 매매기준율 (GAS ?type=fxofficial).
+ * date 의 고시가 없으면(휴일) GAS 가 직전 고시일 값을 주고, 그 날짜를 `date` 로 돌려준다.
+ */
+export async function fetchOfficialRates(date: string): Promise<{ rates: Record<string, number>; date: string }> {
+  const raw = await gasGet<GasFxRaw>({ type: 'fxofficial', date })
+  if (!raw.success) throw new Error(raw.error ?? '공식 환율 조회 실패')
+  return { rates: raw.rates, date: raw.date }
+}
+
+/** 참고 환율(비공식, 해외 API 일 1회 갱신) — 공식 환율을 한 번도 받지 못했을 때의 폴백 전용 */
 export async function fetchExchangeRates(): Promise<Record<string, number>> {
   const raw = await gasGet<GasFxRaw>({ type: 'fx' })
   if (!raw.success) throw new Error(raw.error ?? '환율 조회 실패')

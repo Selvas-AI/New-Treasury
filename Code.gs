@@ -48,7 +48,10 @@ function doGet(e) {
       }
       return fetchBondPrice(e);
     }
-    if (type === 'fx') return fetchNaverFX(e);
+    // ── 공식 판정 환율: ?type=fxofficial&date=YYYY-MM-DD (서울외국환중개 매매기준율) ──
+    if (type === 'fxofficial') return fetchOfficialFx_(e);
+    // ── 참고 환율(비공식, 일 1회 갱신 해외 API) — 공식 환율 조회 실패 시 폴백 전용 ──
+    if (type === 'fx') return fetchReferenceFx_(e);
 
     // ── 종목명으로 검색: ?name=셀바스에이아이 ────────────────────
     const searchName = (e.parameter.name || '').trim();
@@ -341,9 +344,87 @@ function fetchBondPrice(e) {
 
 
 // ══════════════════════════════════════════════════════════════════════
-//  환율 조회
+//  공식 판정 환율 — 서울외국환중개 매매기준율 (2026-12-17)
 // ══════════════════════════════════════════════════════════════════════
-function fetchNaverFX(e) {
+// 회사 회계(분개·분기말 환산)가 쓰는 환율과 **같은 원천**이다(9/17 USD 1,368.30 일치 확인).
+// ECOS 731Y001 매매기준율도 같은 원천이라 국면 판정 시계열과도 일치한다.
+// 당일 매매기준율은 장 시작 전에 확정되어 하루 동안 변하지 않는다.
+//  · date 를 클라이언트가 정한다(09:00 이전=전 영업일 / 이후=당일 — 공휴일 판정은 앱 bizDay)
+//  · 그날 고시가 없으면(휴일) 최대 10일 전까지 거슬러 직전 고시일 값을 준다
+//  · 결과는 날짜별로 6시간 캐시 → 외부 호출은 하루 몇 회 수준
+//  · JPY 는 원/100엔 고시 → 원/1엔으로 나눈다(앱 전체 단위)
+//  · CNY 는 서울외국환중개가 고시하지 않는다 → 역외 위안(CNH) 값으로 대체
+function fetchOfficialFx_(e) {
+  try {
+    const want = String((e && e.parameter && e.parameter.date) || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(want))
+      return createResponse({ success: false, error: 'date 파라미터(YYYY-MM-DD)가 필요합니다' });
+
+    const cache = CacheService.getScriptCache();
+    const todayKst = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
+    let t = new Date(want + 'T00:00:00+09:00').getTime();
+    for (let i = 0; i < 10; i++) {
+      const key = Utilities.formatDate(new Date(t), 'Asia/Seoul', 'yyyy-MM-dd');
+      const hit = cache.get('fxofficial_' + key);
+      if (hit === 'none') { t -= 86400000; continue; }
+      if (hit) {
+        const out = JSON.parse(hit);
+        out.requested = want;
+        return createResponse(out);
+      }
+      const rates = fetchSmbsRates_(key);
+      if (rates) {
+        const out = { success: true, rates: rates, date: key, requested: want, source: 'smbs.biz' };
+        cache.put('fxofficial_' + key, JSON.stringify(out), 21600);
+        return createResponse(out);
+      }
+      // 지난 날짜의 '고시 없음'은 바뀌지 않으므로 캐시(당일은 고시 전일 수 있어 캐시 안 함)
+      if (key < todayKst) cache.put('fxofficial_' + key, 'none', 21600);
+      t -= 86400000;
+    }
+    return createResponse({ success: false, error: '최근 10일 내 서울외국환중개 고시 환율이 없습니다' });
+  } catch (err) {
+    return createResponse({ success: false, error: err.toString().slice(0, 100) });
+  }
+}
+
+/** 서울외국환중개 날짜별 매매기준율 — 없으면 null. 응답 예: ?test0=test&...&USD=1,335.70&...&JPY=825.58 */
+function fetchSmbsRates_(dateStr) {
+  const resp = UrlFetchApp.fetch(
+    'http://www.smbs.biz/Flash/TodayExRate_flash.jsp?tr_date=' + dateStr,
+    { method: 'get', muteHttpExceptions: true });
+  if (resp.getResponseCode() !== 200) return null;
+  const text = resp.getContentText();
+  const q = text.indexOf('?');
+  if (q < 0) return null;
+  const kv = {};
+  text.slice(q + 1).split('&').forEach(function (p) {
+    const i = p.indexOf('=');
+    if (i > 0) kv[p.slice(0, i).trim()] = p.slice(i + 1).trim();
+  });
+  const num = function (k) {
+    const v = parseFloat(String(kv[k] || '').replace(/,/g, ''));
+    return isFinite(v) && v > 0 ? v : 0;
+  };
+  const usd = num('USD');
+  if (!usd) return null;
+  const rates = { USD: usd, EUR: num('EUR'), GBP: num('GBP') };
+  const jpy100 = num('JPY');
+  if (jpy100) rates.JPY = Math.round(jpy100 / 100 * 10000) / 10000;
+  const cnh = num('CNH');
+  if (cnh) rates.CNY = cnh;
+  return rates;
+}
+
+function testOfficialFx() {
+  Logger.log(fetchOfficialFx_({ parameter: { date: '2026-09-17' } }).getContent()); // USD 1,368.30 기대
+}
+
+
+// ══════════════════════════════════════════════════════════════════════
+//  참고 환율 (비공식 — 공식 환율 조회 실패 시 폴백 전용)
+// ══════════════════════════════════════════════════════════════════════
+function fetchReferenceFx_(e) {
   try {
     const resp = UrlFetchApp.fetch('https://open.er-api.com/v6/latest/USD', {
       method: 'get', muteHttpExceptions: true, timeout: 8000
@@ -659,7 +740,7 @@ function testBond() {
 }
 
 function testFX() {
-  const r = JSON.parse(fetchNaverFX({ parameter:{ type:'fx' } }).getContent());
+  const r = JSON.parse(fetchReferenceFx_({ parameter:{ type:"fx" } }).getContent());
   if (r.success) Object.entries(r.rates).forEach(([k,v]) => Logger.log('✓ ' + k + ': ' + v));
   else Logger.log('✗ ' + r.error);
 }

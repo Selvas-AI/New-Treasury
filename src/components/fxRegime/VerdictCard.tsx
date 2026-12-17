@@ -15,6 +15,7 @@ import { useState, type ReactNode } from 'react'
 import type { Verdict } from '../../lib/fxVerdict'
 import type { FxAllocationRow } from '../../lib/fxBandExceed'
 import { fmtKRW } from '../../lib/format'
+import { useFx } from '../../hooks/useFx'
 
 export interface VerdictCardProps {
   verdict: Verdict
@@ -76,6 +77,10 @@ export default function VerdictCard({
 }: VerdictCardProps) {
   const [showWhy, setShowWhy] = useState(false)
   const t = TONE[verdict.tone]
+  // 적용 환율·고시일 — 금액이 바뀌었을 때 원인을 바로 알 수 있게(2026-12-16 실무 문의)
+  const fx = useFx()
+  const rateCode = basis?.code ?? currency
+  const rateVal = fx.rates.find(r => r.code === rateCode)?.rate ?? 0
 
   return (
     <div className={`rounded-2xl border-2 ${t.ring} ${t.bg} p-5 shadow-sm sm:p-6`}>
@@ -89,6 +94,14 @@ export default function VerdictCard({
             ? `바구니 전체 · 판정 기준 ${basis.code}(비중 ${basis.sharePct.toFixed(1)}%)`
             : currency}
         </span>
+        {rateVal > 0 && (
+          <span className={`text-[11px] ${fx.source === 'official' && !fx.stale ? 'text-gray-500 dark:text-slate-400' : 'text-amber-700 dark:text-amber-300'}`}
+            title="판정 환율 — 서울외국환중개 매매기준율, 매일 09:00 당일 고시로 갱신(하루 동안 고정)">
+            · 적용 환율 {rateCode} {(rateCode === 'JPY' ? rateVal * 100 : rateVal).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원
+            {rateCode === 'JPY' ? '(100엔)' : ''}
+            {fx.source === 'official' ? ` (매매기준율 ${fx.rateDate ?? ''} 고시)` : ' (⚠ 비공식 참고 환율)'}
+          </span>
+        )}
       </div>
 
       {/* 결론 — 이 화면에서 가장 큰 글씨 */}

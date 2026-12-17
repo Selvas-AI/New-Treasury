@@ -30,7 +30,7 @@ export interface FxLot {
   annualInterestRate: number
   maturityDate?: string | null
   sourceType: 'opening' | 'daily_report_item' | 'manual' | 'adjustment'
-    | 'transfer' | 'interest' | 'investment'
+    | 'transfer' | 'interest' | 'investment' | 'report_item' | 'revaluation'
   sourceId?: string | null
   /** 계좌 대체로 생긴 로트의 원천 대체 이벤트 (세션26차 Phase 1) */
   transferId?: string | null
@@ -42,6 +42,13 @@ export interface FxLot {
    * 처분일보다 늦게 생긴 로트는 FIFO 소진 대상이 아니다. 없으면 acquiredDate 로 본다.
    */
   availableFrom?: string | null
+  /** 연말 결산 재평가로 생긴 로트의 재평가 이벤트 (2026-12-17) */
+  revaluationId?: string | null
+  /**
+   * 정기예금 이자 기산일(fx_lots.interest_start_date). 결산 재평가 로트는 취득일을 승계하지만
+   * 이자는 원 로트의 기산일부터 계산해야 하므로 이 값을 둔다. 없으면 대체일 → 취득일.
+   */
+  interestStartDate?: string | null
   memo?: string | null
 }
 
@@ -83,6 +90,7 @@ export function availableAmount(lots: FxLot[], asOfDate: string): number {
  *   대체가 아닌 로트(개시·수동 유입·자금일보 반영)는 acquiredDate 가 곧 예치일이라 그대로 쓴다.
  */
 export function interestStartDate(lot: FxLot, transferDateById?: Map<string, string>): string {
+  if (lot.interestStartDate) return lot.interestStartDate
   if (lot.transferId && transferDateById) {
     const d = transferDateById.get(lot.transferId)
     if (d) return d
@@ -184,6 +192,32 @@ export function fifoAcqRate(
   if (covered <= 1e-8) return null
   const lotCount = all.filter(r => !head.some(h => h.lotId === r.lotId && Math.abs(h.amount - r.amount) < 1e-8)).length
   return { rate: (cost(all) - cost(head)) / covered, covered, lots: lotCount }
+}
+
+/**
+ * 매각의 기본 출금 계좌 (2026-12-17 — 실무 확인: 달러 환전은 보통예금에서 한다).
+ * MMDA 는 오래된 고원가 로트가 있지만 환전 출금 계좌로 쓰지 않는다 → 체결 모달 기본값이자
+ * 매각 지시 취득환율 추정의 기준 계좌. 회사는 **계좌별로** FIFO 를 적용한다.
+ */
+export const DEFAULT_SALE_ACCOUNT: FxAccountType = 'demand_deposit'
+
+/**
+ * 매각 지시 취득환율 추정 — 기본 출금 계좌(보통예금) 안의 FIFO 로 계산한다.
+ * 보통예금에 재고가 전혀 없으면(=대체 후 매각 예정) 전체 로트 정책 순서로 폴백한다.
+ * ⚠ 체결 모달의 기본 출금 계좌와 같은 계좌여야 지시의 acq_rate 와 실제 손익이 맞는다.
+ */
+export function saleFifoAcqRate(
+  lots: FxLot[],
+  amount: number,
+  asOfDate = '9999-12-31',
+  accountPriority?: Record<string, number>,
+  skipAmount = 0,
+): { rate: number; covered: number; lots: number; account: FxAccountType | null } | null {
+  const scoped = lots.filter(l => l.accountType === DEFAULT_SALE_ACCOUNT)
+  const r = fifoAcqRate(scoped, amount, asOfDate, undefined, skipAmount)
+  if (r) return { ...r, account: DEFAULT_SALE_ACCOUNT }
+  const all = fifoAcqRate(lots, amount, asOfDate, accountPriority, skipAmount)
+  return all ? { ...all, account: null } : null
 }
 
 export function previewFifoConsumption(
